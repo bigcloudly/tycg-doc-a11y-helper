@@ -767,14 +767,21 @@ async function ensureArchiveFolder() {
   return true;
 }
 
-async function runArchiveAction(mode, { forAnnouncement = false } = {}) {
-  if (attachmentDownloadRunning) return { ok: false, text: '另一項下載或合併正在進行，請稍後再試。' };
+let archiveDownload;
+function runArchiveAction(mode, options) {
+  if (attachmentDownloadRunning) return Promise.resolve({ ok: false, text: '另一項下載或合併正在進行，請稍後再試。' });
+  archiveDownload = performArchiveAction(mode, options).finally(() => { archiveDownload = null; });
+  return archiveDownload;
+}
+
+async function performArchiveAction(mode, { forAnnouncement = false, matches } = {}) {
   attachmentDownloadRunning = true;
   const controls = [...document.querySelectorAll(`#${PANEL_ID} button, #${PANEL_ID} input`)];
   controls.forEach((control) => { control.disabled = true; });
   try {
     if (!await ensureArchiveFolder()) return { ok: false, text: '尚未選擇存檔資料夾，沒有下載附件。' };
     const context = await prepareArchiveContext();
+    if (matches && !matches(context.documentData)) throw new Error('目前頁面的公文已變更。');
     activeArchiveDirectoryHandle = context.directoryHandle;
     let documentResult = null;
     if (mode !== "attachments") documentResult = await saveDocument(context, { copy: !forAnnouncement });
@@ -852,6 +859,7 @@ function buildAnnouncementDraft(data, html) {
     mergedFilename: buildLeavePdfFilename(data),
     hasAttachments: data.attachmentNames.length > 0,
     attachmentCount: data.attachmentNames.length,
+    browserFolder: Boolean(selectedDirectoryHandle),
     rootFolder,
     archiveFolder
   };
@@ -863,7 +871,9 @@ function showIntegratedAnnouncement(draft, replaceExisting = false) {
 }
 
 function showIntegratedGmail(draft, replaceExisting = false) {
-  showIntegratedPreview('gmail', draft, replaceExisting);
+  const rootFolder = selectedNativeFolder.replace(/[\\/]+$/, '');
+  const archiveFolder = rootFolder ? draft.archiveFolder : '';
+  showIntegratedPreview('gmail', { ...draft, rootFolder, archiveFolder }, replaceExisting);
 }
 
 function showIntegratedPreview(kind, draft, replaceExisting) {
@@ -875,18 +885,24 @@ function showIntegratedPreview(kind, draft, replaceExisting) {
   if (existing) {
     const previous = previewDrafts.get(existing);
     const different = previous.documentNo !== draft.documentNo || previous.title !== draft.title ||
-      (gmail && !draft.documentNo && previous.html !== draft.html);
-    if (gmail && different && !window.confirm('已切換公文。要以新公文取代先前的寄送內容嗎？')) return;
-    const replace = gmail && different || replaceExisting && draft.html !== previous.html &&
-      window.confirm('預覽視窗已有先前的內容。要換成這份 HTML 嗎？\n先前在視窗內的修改會被取代。');
+      (!draft.documentNo && previous.html !== draft.html);
+    let replace = false;
+    if (different) {
+      const target = gmail ? '寄送' : '公告';
+      replace = window.confirm('已切換公文。要以新公文取代先前的' + target + '內容嗎？');
+      if (!replace) return;
+    } else if (replaceExisting && draft.html !== previous.html) {
+      replace = window.confirm('預覽視窗已有先前的內容。要換成這份 HTML 嗎？\n先前在視窗內的修改會被取代。');
+    }
     const frame = existing.querySelector('iframe');
     if (replace) {
       previewDrafts.set(existing, draft);
       frame.contentWindow.postMessage({ type: prefix + '_DRAFT', draft }, origin);
     } else {
-      if (!different) previewDrafts.set(existing, { ...previous, rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder });
+      previewDrafts.set(existing, { ...previous, rootFolder: draft.rootFolder,
+        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
       frame.contentWindow.postMessage({ type: prefix + '_REOPENED', documentNo: draft.documentNo,
-        rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder }, origin);
+        rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder }, origin);
     }
     existing.showModal();
     return;
@@ -945,27 +961,35 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
   let download = Promise.resolve();
   const gmail = prefix === 'GMAIL';
   window.addEventListener('message', async event => {
-    if (event.source !== frame.contentWindow || (gmail && event.origin !== origin.replace(/\/$/, ''))) return;
+    if (event.source !== frame.contentWindow || event.origin !== origin.replace(/\/$/, '')) return;
     const { type, requestId, filename, documentNo, mode } = event.data || {};
-    const reply = (suffix, payload) => frame.contentWindow.postMessage({ type: prefix + suffix, requestId, ...payload }, origin);
+    const reply = (suffix, payload) => frame.contentWindow.postMessage({
+      type: prefix + suffix, requestId, documentNo, ...payload
+    }, origin);
+    const matches = data => {
+      const current = previewDrafts.get(dialog);
+      return typeof documentNo === 'string' && current.documentNo === documentNo &&
+        data.documentNo === documentNo && current.title === data.subject &&
+        (documentNo || current.html === buildAccessibleFragment(data));
+    };
     if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
+      const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
+      if (!matches(collectDocumentData())) return changed();
       dialog.close();
       setStatus('校網公告已發佈，正在接續一鍵簽辦…');
-      download.then(() => runOneClickFiling());
+      download.then(() => matches(collectDocumentData()) ? runOneClickFiling() : changed());
       return;
     }
     const reading = type === prefix + '_READ_BROWSER_FILE';
     const listing = type === prefix + '_LIST_BROWSER_FILES';
     if (!listing && !reading && type !== prefix + '_DOWNLOAD_ATTACHMENTS') return;
-    const data = collectDocumentData();
-    const current = previewDrafts.get(dialog);
-    const matches = data.documentNo === documentNo && (!gmail ||
-      (current.documentNo === documentNo && current.title === data.subject &&
-        (documentNo || current.html === buildAccessibleFragment(data))));
+
     if (reading || listing) {
       const suffix = reading ? '_BROWSER_FILE_DATA' : '_BROWSER_FILES';
       try {
-        if (gmail && !matches) throw new Error('目前頁面的公文已變更。');
+        if (gmail && listing) await archiveDownload;
+        const data = collectDocumentData();
+        if (!matches(data)) throw new Error('目前頁面的公文已變更。');
         if (gmail && attachmentDownloadRunning) throw new Error('公文附件仍在下載中，請稍後重新掃描。');
         if (reading && !filename) throw new Error('缺少檔名。');
         reply(suffix, await browserArchiveFiles(data, reading ? filename : undefined));
@@ -976,8 +1000,8 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
     }
     download = (async () => {
       try {
-        if (!matches) throw new Error('目前頁面的公文已變更，請重新開啟預覽。');
-        const result = await runArchiveAction(mode === 'attachments' ? 'attachments' : 'all', { forAnnouncement: true });
+        if (!matches(collectDocumentData())) throw new Error('目前頁面的公文已變更，請重新開啟預覽。');
+        const result = await runArchiveAction(mode === 'attachments' ? 'attachments' : 'all', { forAnnouncement: true, matches });
         reply('_DOWNLOAD_DONE', result);
       } catch (error) { reply('_DOWNLOAD_DONE', { ok: false, text: '附件下載失敗：' + error.message }); }
     })();

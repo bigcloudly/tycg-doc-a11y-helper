@@ -24,7 +24,7 @@ function requestParentBrowserFiles(type, payload = {}) {
     const requestId = `req-${parentRequestSeq++}`;
     const timer = setTimeout(() => { parentFileWaiters.delete(requestId); resolve(null); }, 4000);
     parentFileWaiters.set(requestId, data => { clearTimeout(timer); resolve(data); });
-    window.parent.postMessage({ type, requestId, ...payload }, '*');
+    window.parent.postMessage({ type, requestId, documentNo: currentDraftMeta.documentNo, ...payload }, '*');
   });
 }
 let originalTitle = '';
@@ -39,6 +39,14 @@ function showTitleChoice() {
   $('title-toggle').textContent = usingOriginal ? '改用整理後標題' : '改用原主旨';
 }
 function applyDraft(draft) {
+  lastPublished = null;
+  attachmentRun++;
+  attachmentsBusy = '';
+  downloadFinished = null;
+  resolvedArchiveFolder = '';
+  attachmentChoices.clear();
+  $('archive-files')?.querySelectorAll('label').forEach(label => label.remove());
+  if ($('post-publish-actions')) $('post-publish-actions').hidden = true;
   originalTitle = String(draft?.title || '').replace(/\s+/g, ' ').trim();
   $('title').value = tidyTitle(originalTitle);
   showTitleChoice();
@@ -68,15 +76,16 @@ window.addEventListener('message', event => {
   }
   if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
     // Attachments may have been downloaded since this window was last shown.
-    if (event.data.documentNo === currentDraftMeta.documentNo) {
-      currentDraftMeta.rootFolder = String(event.data.rootFolder || '');
-      currentDraftMeta.archiveFolder = String(event.data.archiveFolder || '');
-    }
+    if (event.data.documentNo !== currentDraftMeta.documentNo) return;
+    currentDraftMeta.rootFolder = String(event.data.rootFolder || '');
+    currentDraftMeta.archiveFolder = String(event.data.archiveFolder || '');
     if (!attachmentsBusy) prepareAttachments().catch(() => {});
     return;
   }
   if (event.data?.type === 'ANNOUNCEMENT_DOWNLOAD_DONE') {
-    downloadFinished?.(event.data);
+    if (event.data.documentNo === undefined || event.data.documentNo === currentDraftMeta.documentNo) {
+      downloadFinished?.(event.data);
+    }
     return;
   }
   if (event.data?.type !== 'ANNOUNCEMENT_DRAFT') return;
@@ -582,6 +591,7 @@ function isDefaultPublicAttachment(file) {
 async function loadArchiveAttachments() {
   const box = $('archive-files');
   if (!box) return { files: [], reports: [] };
+  const current = currentDraftMeta;
   let rawFiles = [];
   archiveSourceMode = 'helper';
   if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo))) {
@@ -599,6 +609,7 @@ async function loadArchiveAttachments() {
       });
       if (res.ok) {
         const data = await res.json();
+        if (current !== currentDraftMeta) return { files: [], reports: [] };
         resolvedArchiveFolder = data.folder || '';
         rawFiles = Array.isArray(data.files) ? data.files : [];
       }
@@ -606,6 +617,7 @@ async function loadArchiveAttachments() {
   }
   if (!rawFiles.length && window.parent !== window) {
     const browserData = await requestParentBrowserFiles('ANNOUNCEMENT_LIST_BROWSER_FILES');
+    if (current !== currentDraftMeta) return { files: [], reports: [] };
     if (browserData?.files?.length) {
       archiveSourceMode = 'browser';
       rawFiles = browserData.files;
@@ -719,6 +731,7 @@ async function prepareAttachments() {
       window.parent.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS', documentNo: currentDraftMeta.documentNo,
         mode: hasOriginal ? 'attachments' : 'all' }, '*');
     });
+    if (run !== attachmentRun) return;
     downloadFinished = null;
     attachmentsBusy = '';
     if (!result?.ok) failure = result?.text || '附件下載沒有完成。';
@@ -1244,11 +1257,14 @@ if ($('publish')) handle('publish',async()=>{
     throw new Error('這則公告已經發佈過，沒有重複送出。要修改內容，請按「一鍵同步更新已發佈公告」或到學校網站修改；要另發一則，請先改標題。');
   }
   checkAttachmentsReady();
+  const publishedDraft = currentDraftMeta;
   const attachments = await collectSelectedAttachments();
+  if (publishedDraft !== currentDraftMeta) return;
   const result = await publishDirectly(entry, {title, html:data.html, tags:selected('tags'), groups:selected('groups')}, attachments);
   await persistLastChoice();
   const editUrl = result.editUrl || deriveEditUrl(entry, result.url);
-  lastPublished = { url: result.url, editUrl, site: url.href, title };
+  if (publishedDraft !== currentDraftMeta) return;
+  lastPublished = { documentNo: publishedDraft.documentNo, url: result.url, editUrl, site: url.href, title };
   clearManualFiles();
   const postBox = $('post-publish-actions');
   if (postBox) {
@@ -1287,7 +1303,7 @@ if ($('sync-update')) handle('sync-update', async () => {
 });
 if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () => {
   if (window.parent !== window) {
-    window.parent.postMessage({ type: 'ANNOUNCEMENT_POST_FILE' }, '*');
+    window.parent.postMessage({ type: 'ANNOUNCEMENT_POST_FILE', documentNo: lastPublished?.documentNo }, '*');
   }
 });
 handle('fill',async()=>{

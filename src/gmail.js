@@ -10,6 +10,7 @@ let archive = { files: [], folder: '' };
 let scanning = false;
 let scanError = '';
 let composing = false;
+let queuedDraft;
 let scanVersion = 0;
 
 function checked(id) {
@@ -133,7 +134,7 @@ function requestParent(type, payload = {}) {
     const timer = setTimeout(() => {
       pending.delete(requestId);
       reject(new Error('公文頁面回應逾時，請重新掃描附件。'));
-    }, type === 'DOWNLOAD_ATTACHMENTS' ? 360000 : 15000);
+    }, type !== 'READ_BROWSER_FILE' ? 360000 : 15000);
     pending.set(requestId, result => {
       clearTimeout(timer);
       resolve(result);
@@ -151,13 +152,25 @@ window.addEventListener('message', event => {
     pending.delete(data.requestId);
     return;
   }
-  if (composing) return;
+  if (composing) {
+    if (data.type === 'GMAIL_DRAFT') queuedDraft = { data, origin: event.origin };
+    if (data.type === 'GMAIL_REOPENED' && queuedDraft?.data.draft && queuedDraft.data.draft.documentNo === data.documentNo) {
+      const { rootFolder, archiveFolder, browserFolder } = data;
+      Object.assign(queuedDraft.data.draft, { rootFolder, archiveFolder, browserFolder });
+    }
+    return;
+  }
+  applyDraftMessage(data, event.origin);
+});
+
+function applyDraftMessage(data, origin) {
   if (data.type === 'GMAIL_DRAFT') {
     const next = data.draft;
     if (!next || !['title', 'html', 'documentNo', 'rootFolder', 'archiveFolder', 'mergedFilename'].every(key =>
       typeof next[key] === 'string') || typeof next.hasAttachments !== 'boolean') return;
-    parentOrigin = event.origin;
+    parentOrigin = origin;
     draft = next;
+    archive = { files: [], folder: '' };
     $('title').value = tidyTitle(draft.title);
     $('title-choice').hidden = draft.title === $('title').value;
     $('original-title').textContent = draft.title;
@@ -169,12 +182,14 @@ window.addEventListener('message', event => {
     $('archive-files').replaceChildren();
   } else if (data.type === 'GMAIL_REOPENED' && draft && data.documentNo === draft.documentNo) {
     if (typeof data.rootFolder !== 'string' || typeof data.archiveFolder !== 'string') return;
-    if (draft.archiveFolder !== data.archiveFolder) $('archive-files').replaceChildren();
-    draft = { ...draft, rootFolder: data.rootFolder, archiveFolder: data.archiveFolder };
+    if (draft.archiveFolder !== data.archiveFolder || draft.browserFolder !== data.browserFolder) {
+      $('archive-files').replaceChildren();
+    }
+    draft = { ...draft, browserFolder: data.browserFolder, rootFolder: data.rootFolder, archiveFolder: data.archiveFolder };
   } else return;
   loadRecipients().catch(error => { status.textContent = error.message; });
   scanAttachments();
-});
+}
 
 async function helperRequest(path, body) {
   const response = await fetch('http://127.0.0.1:17630/' + path, {
@@ -185,13 +200,17 @@ async function helperRequest(path, body) {
   return response.json();
 }
 
+async function approvedFolder(current) {
+  const { archiveRootFolder } = await chrome.storage.local.get({ archiveRootFolder: '' });
+  if (!current.rootFolder && !current.archiveFolder) return '';
+  return GmailHelper.validateArchiveFolder(current.rootFolder, current.archiveFolder, archiveRootFolder);
+}
+
 async function listFiles() {
-  if (/^(?:[a-z]:[\\/]|\\\\)/i.test(draft.archiveFolder)) {
-    const folder = draft.archiveFolder;
-    GmailHelper.normalizeAndCheckFolderPath(folder, 'check.txt');
-    if (folder.slice(0, folder.lastIndexOf('\\')) !== draft.rootFolder) {
-      throw new Error('公文存檔路徑與根目錄不符。');
-    }
+  const current = draft;
+  const folder = await approvedFolder(current);
+  if (current !== draft) throw new Error('公文已變更，請重新掃描。');
+  if (folder) {
     const data = await helperRequest('list-folder', {
       folder, rootFolder: draft.rootFolder, documentNo: draft.documentNo,
       folderTail: folder.split('\\').pop().replace(/^\d{7}-/, '')
@@ -199,6 +218,7 @@ async function listFiles() {
       if (error instanceof TypeError || error.name === 'TimeoutError') return undefined;
       throw error;
     });
+    if (current !== draft) throw new Error('公文已變更，請重新掃描。');
     if (data !== undefined) {
       const result = GmailHelper.validateHelperListResponse(data, folder);
       if (result.files.length) return result;
@@ -229,7 +249,9 @@ function renderFiles(result) {
     const generated = /\.(?:pdf|odt|ods)$/i.test(file.name) &&
       converted.has(file.name.replace(/(?:_轉換\d+)?\.[^.]+$/, '').toLowerCase());
     const selected = previous.get(file.name) ?? (!generated && GmailHelper.isDefaultGmailAttachment(file, draft.mergedFilename));
-    addCheckbox($('archive-files'), file.name, file.name + '（' + file.size.toLocaleString() + ' 位元組）', selected);
+    const label = GmailHelper.isInternalApprovalFile(file.name, draft.mergedFilename)
+      ? '（內部批核檔，預設不寄出）' : '';
+    addCheckbox($('archive-files'), file.name, file.name + label + '（' + file.size.toLocaleString() + ' 位元組）', selected);
   }
   updateSummary();
 }
@@ -237,6 +259,8 @@ function renderFiles(result) {
 async function readArchiveFile(file, folder) {
   if (file.size > GmailHelper.maxBytes) throw new Error('單一附件不可超過 25 MB。');
   if (folder) {
+    const expected = await approvedFolder(draft);
+    GmailHelper.validateHelperListResponse({ ok: true, folder, files: [] }, expected);
     GmailHelper.normalizeAndCheckFolderPath(folder, file.name);
     const data = await helperRequest('read-file-base64', { folder, filename: file.name });
     const result = GmailHelper.validateHelperReadResponse(data, file.name);
@@ -271,9 +295,10 @@ async function scanAttachments() {
   try {
     let result = await listFiles();
     if (version !== scanVersion) return;
-    const originals = result.files.filter(file => GmailHelper.isDefaultGmailAttachment(file, draft.mergedFilename));
+    const originals = result.files.filter(file => !/_轉換\d+\.[^.]+$/i.test(file.name) &&
+      GmailHelper.isDefaultGmailAttachment(file, draft.mergedFilename));
     let warning = '';
-    if (draft.rootFolder && draft.hasAttachments && originals.length < (draft.attachmentCount || 1)) {
+    if ((draft.rootFolder || draft.browserFolder) && draft.hasAttachments && originals.length < (draft.attachmentCount || 1)) {
       hint.textContent = '正在下載公文附件，請稍候。';
       const downloaded = await requestParent('DOWNLOAD_ATTACHMENTS', { mode: 'attachments' });
       if (version !== scanVersion) return;
@@ -316,19 +341,28 @@ async function scanAttachments() {
 $('rescan').onclick = scanAttachments;
 
 async function openGmail() {
-  const [existing] = await chrome.tabs.query({ url: gmailOrigin });
+  const tabs = await chrome.tabs.query({ url: gmailOrigin });
+  const existing = tabs.find(tab => GmailHelper.isDefaultGmailTab(tab.url)) ||
+    tabs.find(tab => GmailHelper.isDefaultInboxAlias(tab.url));
   const tab = existing ? await chrome.tabs.update(existing.id, { active: true }) :
     await chrome.tabs.create({ url: GmailHelper.buildGmailComposeUrl(), active: true });
   if (existing && chrome.windows) await chrome.windows.update(tab.windowId, { focused: true });
   const deadline = Date.now() + 20000;
   let current = tab;
-  while (current.status !== 'complete') {
+  while (current.status !== 'complete' || GmailHelper.isDefaultInboxAlias(current.url)) {
     if (Date.now() > deadline) throw new Error('Gmail 載入逾時，請確認已登入。');
     await new Promise(resolve => setTimeout(resolve, 200));
     current = await chrome.tabs.get(tab.id);
   }
-  if (!current.url?.startsWith('https://mail.google.com/')) throw new Error('請先登入 Gmail 再重新帶入。');
+  await checkGmailTab(tab.id);
   return { tabId: tab.id, newTab: !existing };
+}
+
+async function checkGmailTab(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!GmailHelper.isDefaultGmailTab(tab.url) || tab.pendingUrl && !GmailHelper.isDefaultGmailTab(tab.pendingUrl)) {
+    throw new Error('Gmail 分頁已離開預設帳號或尚未登入，請重新帶入。');
+  }
 }
 
 $('compose').onclick = async () => {
@@ -348,13 +382,23 @@ $('compose').onclick = async () => {
     const files = archive.files.filter(file => names.includes(file.name));
     const manual = [...$('manual-files').files];
     if (files.length !== names.length) throw new Error('附件清單已變更，請重新掃描。');
+    const selected = [...files, ...manual];
+    GmailHelper.checkTotalAttachmentBytes(selected);
+    const internal = selected.filter(file => GmailHelper.isInternalApprovalFile(file.name, draft.mergedFilename));
+    if (internal.length && !window.confirm('以下為內部批核或公假檔案，確定要帶入 Gmail 並供收件人閱覽嗎？\n' +
+      internal.map(file => file.name).join('\n'))) {
+      status.textContent = '已取消帶入 Gmail。';
+      return;
+    }
     status.textContent = '正在準備 Gmail 撰寫視窗…';
     if (!await chrome.permissions.request({ origins: [gmailOrigin] })) throw new Error('請允許存取 Gmail 網頁。');
     const { tabId, newTab } = await openGmail();
     const attachments = [];
     for (const file of files) attachments.push(await readArchiveFile(file, archive.folder));
     for (const file of manual) attachments.push(await encodeFile(file));
+    await checkGmailTab(tabId);
     await chrome.scripting.executeScript({ target: { tabId }, files: ['src/gmail-helper.js', 'src/gmail-compose.js'] });
+    await checkGmailTab(tabId);
     const result = await chrome.tabs.sendMessage(tabId, {
       type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab }
     });
@@ -365,6 +409,11 @@ $('compose').onclick = async () => {
   } finally {
     composing = false;
     $('compose').disabled = false;
+    if (queuedDraft) {
+      const { data, origin } = queuedDraft;
+      queuedDraft = undefined;
+      applyDraftMessage(data, origin);
+    }
   }
 };
 

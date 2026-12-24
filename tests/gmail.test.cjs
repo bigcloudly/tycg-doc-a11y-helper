@@ -81,6 +81,125 @@ test('固定 Gmail 網址及帳號索引驗證', () => {
   for (const index of [-1, 1.5, '../1', '', null, [1]]) assert.equal(helper.validateAccountIndex(index), false);
 });
 
+test('核准根目錄限定直接子目錄，拒絕任意路徑與穿越', () => {
+  const root = 'D:\\公文';
+  const folder = root + '\\範例';
+  assert.equal(helper.validateArchiveFolder(root, folder, 'D:/公文/'), folder);
+  for (const path of [root, root + '2\\範例', folder + '\\子目錄', root + '\\..\\範例']) {
+    assert.throws(() => helper.validateArchiveFolder(root, path, root));
+  }
+  for (const stored of ['', 'D:\\其他']) assert.throws(() => helper.validateArchiveFolder(root, folder, stored));
+});
+
+test('批核檔、同名手選檔與其他 Gmail 帳號辨識', () => {
+  for (const name of ['合併.PDF', '範例_批核.pdf', '範例_公假.PDF']) {
+    assert.equal(helper.isInternalApprovalFile(name, '合併.pdf'), true);
+  }
+  assert.equal(helper.isInternalApprovalFile('附件.pdf', '合併.pdf'), false);
+  assert.equal(helper.isDefaultGmailTab(helper.buildGmailComposeUrl()), true);
+  for (const url of ['https://mail.google.com/mail/u/1/#inbox', 'https://mail.google.com/mail/u/01/',
+    'https://mail.google.com/mail/', 'https://mail.google.com.example.com/mail/u/0/']) {
+    assert.equal(helper.isDefaultGmailTab(url), false);
+  }
+});
+
+test('公文與手選附件合計恰好 25 MB、超過一位元組及撰寫端複驗', async () => {
+  const limit = 25 * 1024 * 1024;
+  const archive = [{ size: limit - 1 }];
+  const manual = [{ size: 1 }];
+  assert.equal(helper.checkTotalAttachmentBytes([{ size: limit }]), limit);
+  assert.equal(helper.checkTotalAttachmentBytes([...archive, ...manual]), limit);
+  assert.throws(() => helper.checkTotalAttachmentBytes([{ size: limit + 1 }]), /25 MB/);
+  const attachments = [...archive, ...manual, { size: 1 }];
+  assert.throws(() => helper.checkTotalAttachmentBytes(attachments), /25 MB/);
+  await assert.rejects(compose({ title: '範例', recipients: ['a@example.com'], html: '內文', attachments }, {}), /25 MB/);
+});
+
+test('只複用預設帳號，切換帳號後拒絕繼續帶入', async () => {
+  const account = { id: 1, url: 'https://mail.google.com/mail/u/1/#inbox', status: 'complete' };
+  const preferred = { id: 2, url: helper.buildGmailComposeUrl(), status: 'complete' };
+  const tabs = {
+    query: async () => [account, preferred],
+    update: async id => id === preferred.id ? preferred : account,
+    create: async ({ url }) => ({ ...preferred, url }),
+    get: async () => preferred
+  };
+  const context = vm.createContext({ chrome: { tabs }, GmailHelper: helper, gmailOrigin: 'https://mail.google.com/*' });
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  vm.runInContext(source.slice(source.indexOf('async function openGmail'), source.indexOf("$('compose').onclick")), context);
+  assert.equal((await context.openGmail()).newTab, false);
+  tabs.query = async () => [account];
+  assert.equal((await context.openGmail()).newTab, true);
+  tabs.get = async () => account;
+  await assert.rejects(context.checkGmailTab(preferred.id), /預設帳號/);
+});
+
+test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀檔前停止', async () => {
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  for (const manual of [true, false]) {
+    const file = { name: manual ? '合併.pdf' : '範例_批核.pdf', size: 1 };
+    const elements = {
+      compose: {}, status: {}, title: { value: '範例' },
+      'manual-files': { files: manual ? [file] : [] }
+    };
+    const warnings = [];
+    const context = vm.createContext({
+      $: id => elements[id], status: elements.status, GmailHelper: { ...helper, sanitizeHtml: text => text },
+      composing: false, scanning: false, scanError: '', queuedDraft: undefined,
+      draft: { mergedFilename: '合併.pdf' }, archive: { files: [file] },
+      editor: { innerHTML: '內文', textContent: '內文' },
+      selectedRecipients: () => ['a@example.com'], checked: () => manual ? [] : [file.name],
+      window: { confirm: message => { warnings.push(message); return false; } }
+    });
+    vm.runInContext(source.slice(source.indexOf("$('compose').onclick"), source.lastIndexOf('loadRecipients()')), context);
+    await elements.compose.onclick();
+    assert.match(warnings[0], /內部批核/);
+    assert.ok(warnings[0].includes(file.name));
+    assert.match(elements.status.textContent, /已取消/);
+    assert.equal(elements.compose.disabled, false);
+  }
+});
+
+test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後列檔', async () => {
+  const origin = 'chrome-extension://example';
+  const data = { documentNo: '115001', subject: '範例' };
+  const dialog = { close() {} };
+  const listeners = [];
+  const replies = [];
+  const source = { postMessage: message => replies.push(message) };
+  let finish;
+  let filings = 0;
+  const context = vm.createContext({
+    window: { addEventListener: (_, fn) => listeners.push(fn) },
+    previewDrafts: new Map([[dialog, { ...data, title: data.subject }]]),
+    collectDocumentData: () => data, setStatus() {}, runOneClickFiling: () => filings++,
+    runArchiveAction: () => context.archiveDownload, attachmentDownloadRunning: false,
+    archiveDownload: new Promise(resolve => { finish = resolve; }),
+    browserArchiveFiles: async () => ({ files: [] })
+  });
+  const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
+  vm.runInContext(script.slice(script.indexOf('function bindPreviewBridge'), script.indexOf('async function openMonicaChat')), context);
+  for (const prefix of ['ANNOUNCEMENT', 'GMAIL']) {
+    context.bindPreviewBridge(dialog, { contentWindow: source }, prefix, origin + '/');
+  }
+  const send = (type, documentNo = '115001', sender = origin) =>
+    listeners[type.startsWith('GMAIL') ? 1 : 0]({ source, origin: sender, data: { type, documentNo, filename: '附件.pdf' } });
+  await send('ANNOUNCEMENT_POST_FILE', '115001', 'https://example.org');
+  await send('ANNOUNCEMENT_POST_FILE', '115002');
+  await send('ANNOUNCEMENT_READ_BROWSER_FILE', '115002');
+  assert.equal(filings, 0);
+  assert.match(replies[0].error, /公文已變更/);
+  await send('ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS');
+  await send('ANNOUNCEMENT_POST_FILE');
+  const listing = send('GMAIL_LIST_BROWSER_FILES');
+  assert.equal(replies.length, 1);
+  data.documentNo = '115002';
+  finish({ ok: true });
+  await listing;
+  assert.equal(filings, 0);
+  assert.match(replies.at(-1).error, /公文已變更/);
+});
+
 test('重複注入只註冊一次 Gmail listener', () => {
   const listeners = [];
   const context = vm.createContext({ chrome: { runtime: { onMessage: { addListener: fn => listeners.push(fn) } } } });
@@ -112,11 +231,19 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const useInput of [true, false]) {
+  for (const scenario of ['input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+    const useInput = scenario !== 'drop';
+    const signature = { textContent: '簽名' };
+    const attached = [];
+    let ticks = 0;
+    const clock = t.mock.method(Date, 'now', () => ['timeout', 'wrong-file'].includes(scenario) && attached.length ? ++ticks * 20000 : 0);
     const chips = [];
     const events = [];
     const field = () => ({ value: '', focus() {}, blur() {}, dispatchEvent(event) { events.push(event.type); } });
-    const recipient = field();
+    const row = { querySelector: () => null, querySelectorAll: () => chips, getAttribute: () => 'To' };
+    const recipient = { ...field(), closest: () => row, getAttribute: () => 'To', matches: () => true };
+    const cc = { ...recipient, getAttribute: () => 'Cc' };
+    const bcc = { ...recipient, getAttribute: () => '密件副本' };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
         const address = recipient.value;
@@ -124,20 +251,40 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       }
     };
     const body = field();
-    body.replaceChildren = content => { body.textContent = content.textContent; };
+    body.cloneNode = () => ({
+      textContent: scenario === 'body' ? '舊內容' : '', querySelectorAll: () => [], querySelector: () => null
+    });
+    body.querySelector = () => signature;
+    body.prepend = content => { body.textContent = content.textContent; };
     body.dispatchEvent = event => {
       events.push(event.type);
-      if (event.type === 'drop') body.files = event.dataTransfer.files;
+      if (event.type === 'drop') {
+        body.files = event.dataTransfer.files;
+        attached.push(...body.files);
+      }
     };
     const input = field();
+    input.dispatchEvent = event => {
+      events.push(event.type);
+      attached.push(...input.files);
+    };
     const box = {
       querySelector(selector) {
-        if (selector.includes('peoplekit')) return recipient;
+        if (selector.includes('移除附件') && scenario === 'existing') return {};
+        if (selector.includes('progressbar')) return null;
         if (selector.includes('g_editable')) return body;
         if (selector.includes('type="file"')) return useInput ? input : null;
         return null;
       },
-      querySelectorAll: () => chips
+      get innerText() { return scenario === 'error' && attached.length ? '上傳失敗' : ''; },
+      querySelectorAll(selector) {
+        if (selector.includes('peoplekit')) return [cc, bcc, recipient];
+        if (selector.includes('移除附件')) return scenario === 'timeout' ? [] : attached;
+        if (selector.includes('data-filename') && scenario === 'wrong-file' && attached.length) {
+          return [{ getAttribute: () => '其他.pdf' }];
+        }
+        return [];
+      }
     };
     const subject = { ...field(), closest: () => box, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
@@ -147,8 +294,21 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       querySelectorAll: () => subjects,
       querySelector: selector => selector === '[gh="cm"]' ? { click: () => subjects.push(subject) } : null
     };
-    await compose({ title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
+    const action = compose({ title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: [{ name: '附件.txt', base64: 'YWJj', size: 3 }] }, page);
+    if (['body', 'existing'].includes(scenario)) {
+      await assert.rejects(action, /已有草稿/);
+      assert.equal(subject.value, '');
+    } else if (['error', 'timeout', 'wrong-file'].includes(scenario)) {
+      await assert.rejects(action, /無法確認 Gmail 是否已掛載所有附件/);
+    } else {
+      await action;
+    }
+    clock.mock.restore();
+    assert.equal(cc.value, '');
+    assert.equal(bcc.value, '');
+    if (['body', 'existing'].includes(scenario)) continue;
+    assert.equal(body.querySelector('.gmail_signature'), signature);
     assert.equal(previous.value, '舊草稿');
     assert.equal(subject.value, '範例');
     assert.equal(body.textContent, '內文');

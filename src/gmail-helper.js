@@ -61,10 +61,25 @@ var GmailHelper = (() => {
     return [...merged.values()];
   }
 
+  function isInternalApprovalFile(name, mergedFilename) {
+    return typeof name === 'string' && (name.toLowerCase() === mergedFilename?.toLowerCase() ||
+      /_(?:批核|公假)\.pdf$/i.test(name));
+  }
+
+  function checkTotalAttachmentBytes(files) {
+    let total = 0;
+    for (const file of files) {
+      if (!Number.isSafeInteger(file?.size) || file.size < 0) throw new Error('附件大小格式錯誤。');
+      total += file.size;
+      if (total > maxBytes) throw new Error('附件合計不可超過 25 MB。');
+    }
+    return total;
+  }
+
   function isDefaultGmailAttachment(file, mergedFilename) {
     const name = file?.name;
-    return typeof name === 'string' && name.toLowerCase() !== mergedFilename?.toLowerCase() &&
-      !/_(?:批核|公假)\.pdf$|_舊版\d|本文原檔|無障礙\.html$|轉檔報告|_轉檔結果\.txt$|\.html?$/i.test(name) &&
+    return typeof name === 'string' && !isInternalApprovalFile(name, mergedFilename) &&
+      !/_舊版\d|本文原檔|無障礙\.html$|轉檔報告|_轉檔結果\.txt$|\.html?$/i.test(name) &&
       /\.(?:pdf|od[stp]|docx?|xlsx?|pptx?|txt|csv|jpe?g|png|webp|gif|zip|rar|7z|rtf|bmp|tiff?|svg|mp[34]|wav|mov|xml)$/i.test(name);
   }
 
@@ -80,10 +95,20 @@ var GmailHelper = (() => {
     if (typeof path !== 'string' || controls.test(path)) throw new Error('存檔路徑格式錯誤。');
     const folder = path.replace(/\//g, '\\').replace(/\\+$/, '');
     const drive = /^[a-z]:\\/i.test(folder);
-    if (!drive && !/^\\\\[^\\]+\\[^\\]+\\/.test(folder)) throw new Error('請使用完整的公文存檔路徑。');
+    if (/^[a-z]:$/i.test(folder)) return folder;
+    if (!drive && !/^\\\\[^\\]+\\[^\\]+(?:\\|$)/.test(folder)) throw new Error('請使用完整的公文存檔路徑。');
     const parts = folder.slice(drive ? 3 : 2).split(/\\+/);
     parts.forEach(checkFilename);
     return (drive ? folder.slice(0, 3) : '\\\\') + parts.join('\\');
+  }
+
+  function validateArchiveFolder(rootFolder, archiveFolder, approvedRoot) {
+    const root = normalizeFolder(rootFolder);
+    const folder = normalizeFolder(archiveFolder);
+    if (root !== normalizeFolder(approvedRoot) || folder.slice(0, folder.lastIndexOf('\\')) !== root) {
+      throw new Error('公文存檔路徑與核准的根目錄不符。');
+    }
+    return folder;
   }
 
   function normalizeAndCheckFolderPath(folderPath, fileName) {
@@ -132,6 +157,14 @@ var GmailHelper = (() => {
     return ['number', 'string'].includes(typeof index) && /^\d+$/.test(String(index)) && Number.isSafeInteger(Number(index));
   }
 
+  function isDefaultGmailTab(url) {
+    return /^https:\/\/mail\.google\.com\/mail\/u\/0\/(?:#|$)/.test(url);
+  }
+
+  function isDefaultInboxAlias(url) {
+    return /^https:\/\/mail\.google\.com\/mail\/(?:#inbox)?$/.test(url);
+  }
+
   function buildGmailComposeUrl() {
     return 'https://mail.google.com/mail/u/0/#inbox?compose=new';
   }
@@ -160,6 +193,7 @@ var GmailHelper = (() => {
   }
 
   return { validateEmail, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
+    isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
     checkFilename, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
     validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
 })();

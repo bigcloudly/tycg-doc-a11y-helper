@@ -74,29 +74,30 @@ function renderRecipients(recipients) {
 }
 
 async function changeRecipients(update, message) {
-  if (recipientForm.inert) return;
-  recipientForm.inert = true;
   try {
-    const { gmailRecipients } = await chrome.storage.local.get({ gmailRecipients: [] });
-    const current = GmailHelper.parseRecipientsJson(JSON.stringify({ version: 1, recipients: gmailRecipients }));
-    const next = await update(current);
-    if (message) {
-      await chrome.storage.local.set({ gmailRecipients: next });
-      recipientStatus.textContent = message + '，目前共 ' + next.length + ' 筆。';
-    }
-    renderRecipients(next);
+    await navigator.locks.request('gmailRecipients', async () => {
+      const { gmailRecipients } = await chrome.storage.local.get({ gmailRecipients: [] });
+      const current = GmailHelper.parseRecipientsJson(JSON.stringify({ version: 1, recipients: gmailRecipients }));
+      const next = update(current);
+      if (message) {
+        await chrome.storage.local.set({ gmailRecipients: next });
+        recipientStatus.textContent = message + '，目前共 ' + next.length + ' 筆。';
+      }
+      renderRecipients(next);
+    });
   } catch (error) {
     recipientStatus.textContent = error.message;
-  } finally {
-    recipientForm.inert = false;
   }
 }
 
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.gmailRecipients) changeRecipients(list => list);
+});
 changeRecipients(list => list);
 recipientForm.addEventListener('submit', event => {
   event.preventDefault();
+  const entry = Object.fromEntries(new FormData(recipientForm));
   changeRecipients(list => {
-    const entry = Object.fromEntries(new FormData(recipientForm));
     const incoming = GmailHelper.parseRecipientsJson(JSON.stringify({ version: 1, recipients: [entry] }));
     const next = GmailHelper.mergeRecipients(list, incoming);
     recipientForm.reset();
@@ -104,15 +105,17 @@ recipientForm.addEventListener('submit', event => {
   }, '已新增或更新');
 });
 
-document.getElementById('gmail-import').addEventListener('change', event => {
+document.getElementById('gmail-import').addEventListener('change', async event => {
   const file = event.target.files[0];
   if (!file) return;
   event.target.value = '';
-  changeRecipients(async list => {
+  try {
     if (file.size > 1048576) throw new Error('名單檔案不可超過 1 MB。');
     const incoming = GmailHelper.parseRecipientsJson(await file.text());
-    return GmailHelper.mergeRecipients(list, incoming);
-  }, '已匯入並合併');
+    await changeRecipients(list => GmailHelper.mergeRecipients(list, incoming), '已匯入並合併');
+  } catch (error) {
+    recipientStatus.textContent = error.message;
+  }
 });
 
 clearRecipients.onclick = () => {
