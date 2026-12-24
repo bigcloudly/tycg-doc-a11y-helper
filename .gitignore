@@ -21,3 +21,7 @@ node_modules/
 
 # Separate embedded repo (docs/privacy.html is tracked instead)
 online-manual/
+
+# Local virtual environments & secrets (NEVER commit)
+.venv/
+.env

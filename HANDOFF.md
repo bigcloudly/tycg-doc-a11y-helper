@@ -1,0 +1,5 @@
+- 目前階段：雙代理規範與版控初始化（`chore/update-agents-rules`）
+- 剛完成項目：完成 Git 遠端對接，建立 `AGENTS.md`、更新 `.gitignore` 並完成規範檔案本機 Commit。
+- 關鍵檔案：`AGENTS.md`、`HANDOFF.md`、`.gitignore`
+- 待辦／已知限制：使用者確認後合併回 `main` 並建立 Python `.venv` 測試環境（安裝 `pypdf`）。
+- 建議下一棒代理與分支：Antigravity（分支：`chore/update-agents-rules`）
