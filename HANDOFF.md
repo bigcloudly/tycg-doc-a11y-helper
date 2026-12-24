@@ -1,5 +1,5 @@
-- 目前階段：雙代理規範與版控初始化（`chore/update-agents-rules`）
-- 剛完成項目：完成 Git 遠端對接，建立 `AGENTS.md`、更新 `.gitignore` 並完成規範檔案本機 Commit。
-- 關鍵檔案：`AGENTS.md`、`HANDOFF.md`、`.gitignore`
-- 待辦／已知限制：使用者確認後合併回 `main` 並建立 Python `.venv` 測試環境（安裝 `pypdf`）。
-- 建議下一棒代理與分支：Antigravity（分支：`chore/update-agents-rules`）
+- 目前階段：隔離環境與基準測試完成（`chore/setup-python-venv`）
+- 剛完成項目：建置 `.venv`（`pypdf 7.4.2`）並完成 JS 語法檢查、Node 單元測試（55/55）與 Python 單元測試（16/16）全數通過。
+- 關鍵檔案／環境：`.venv\Scripts\python.exe`、`HANDOFF.md`
+- 待辦／已知限制：使用者確認後合併回 `main`，即可開始第一個客製化功能開發。
+- 建議下一棒代理與階段：Antigravity（開工階段，分支：`chore/setup-python-venv`）
