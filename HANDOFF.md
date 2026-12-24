@@ -1,5 +1,5 @@
-- 目前階段：客製化 ROADMAP 建置與檢核（`chore/customize-roadmap`）
-- 剛完成項目：建立 `ROADMAP.md`（聚焦 Gmail 網頁寄送功能三階段規劃）並完成基準檢查與 Codex 唯讀檢視。
-- 關鍵檔案／環境：`ROADMAP.md`、`HANDOFF.md`
-- 待辦／已知限制：待使用者確認後合併回 `main`，即可依 Phase 1 開立 `feat/` 分支進入功能開發。
-- 建議下一棒代理與階段：Antigravity（收尾確認，分支：`chore/customize-roadmap`）
+- 目前階段：Phase 1 測試完成，準備唯讀審查（`feat/gmail-send-phase1`）
+- 剛完成項目：完成 Phase 1 實作（浮動面板按鈕、設定頁開關與 JSON 常用收件名單、`gmail.html/js` 預覽視窗、`gmail-helper.js` 驗證與路徑檢查、`gmail-compose.js` 帶入 Gmail），通過 JS 語法檢查（7 檔）、Node 單元測試（62/62）與 Python 單元測試（16/16）。
+- 關鍵檔案／環境：`manifest.json`、`src/content.js`、`src/content.css`、`src/options.html`、`src/options.js`、`src/options.css`、`src/gmail.html`、`src/gmail.js`、`src/gmail-helper.js`、`src/gmail-compose.js`、`tests/gmail.test.cjs`
+- 待辦／已知限制：進行 Codex 唯讀把關審查；Playwright 整合測試因環境無 `node_modules/playwright` 未執行，待收尾執行瀏覽器載入與冒煙測試。
+- 建議下一棒代理與階段：Codex（把關階段，唯讀審查 `git diff main...HEAD`，分支：`feat/gmail-send-phase1`）

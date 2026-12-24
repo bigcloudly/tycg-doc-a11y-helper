@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gmail 寄送預覽</title>
+  <link rel="stylesheet" href="options.css">
+  <style>
+    body { font-size: 15px; overflow-wrap: anywhere; }
+    main { width: min(780px, 95%); margin: 16px auto; }
+    section, footer {
+      background: white;
+      border: 1px solid #d5e0da;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+      display: grid;
+      gap: 10px;
+    }
+    h2 { font-size: 17px; margin: 0; color: #1b6f45; }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    section button {
+      min-height: 34px;
+      padding: 4px 10px;
+      color: #155c38;
+      background: #edf6f0;
+      font-size: 14px;
+    }
+    section button:hover:not(:disabled) { color: white; }
+    textarea, #preview-box {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 70px;
+      padding: 10px;
+      font: inherit;
+      border: 1px solid #b4c6bc;
+      border-radius: 8px;
+    }
+    #preview-box { min-height: 180px; max-height: 45vh; overflow: auto; }
+    #preview-box h2, #preview-box h3 { color: inherit; margin: 8px 0; }
+    #source { min-height: 160px; }
+    summary { cursor: pointer; }
+    #recipients, #archive-files { max-height: 300px; overflow: auto; }
+    #recipients fieldset { margin: 6px 0; }
+    .checkbox { padding: 4px 0; }
+    footer { position: sticky; bottom: 0; box-shadow: 0 -4px 16px #183c2514; }
+    #summary { max-height: 4em; overflow: auto; }
+    #status:empty { display: none; }
+    #email-error { color: #a63219; }
+    button:disabled { opacity: .6; cursor: wait; }
+  </style>
+  <script defer src="title.js"></script>
+  <script defer src="gmail-helper.js"></script>
+  <script defer src="gmail.js"></script>
+</head>
+<body>
+  <main>
+    <section>
+      <label>主旨<input id="title" type="text" maxlength="998"></label>
+      <div id="title-choice" hidden>
+        <button id="title-toggle">改用原主旨</button>
+        <span id="original-title"></span>
+      </div>
+      <h2 id="body-heading">郵件內文</h2>
+      <div class="actions" id="tools">
+        <button data-command="bold">粗體</button>
+        <button data-command="insertUnorderedList">項目符號</button>
+        <button data-command="insertOrderedList">編號清單</button>
+        <button data-command="removeFormat">清除格式</button>
+        <button id="fix-urls">一鍵修正裸網址</button>
+      </div>
+      <div id="preview-box" role="textbox" aria-multiline="true" aria-labelledby="body-heading" contenteditable="true"></div>
+      <details id="source-panel">
+        <summary>HTML 原始碼</summary>
+        <textarea id="source" aria-label="HTML 原始碼"></textarea>
+      </details>
+    </section>
+    <section>
+      <h2>常用收件人</h2>
+      <div class="actions" id="select-all">
+        <button id="all">全選</button>
+        <button id="none">全不選</button>
+      </div>
+      <div id="recipients"></div>
+      <label>臨時收件人 Email
+        <textarea id="adhoc" placeholder="以逗號、分號或換行分隔" maxlength="128000"></textarea>
+      </label>
+      <span id="email-error" role="alert"></span>
+    </section>
+    <section>
+      <h2>附件</h2>
+      <button id="rescan">重新掃描公文附件</button>
+      <span id="attachments-hint" role="status"></span>
+      <div id="archive-files"></div>
+      <label>手動選擇電腦檔案（可多選）<input type="file" id="manual-files" multiple></label>
+    </section>
+    <footer>
+      <div id="summary"></div>
+      <output id="status" aria-live="polite"></output>
+      <button id="compose">帶入 Gmail 網頁（確認後手動寄出）</button>
+    </footer>
+  </main>
+</body>
+</html>

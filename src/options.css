@@ -100,3 +100,23 @@ output {
   color: #1b6f45;
   font-weight: 600;
 }
+
+#gmail-recipients { margin-top: 20px; overflow-wrap: anywhere; }
+#gmail-recipients h2 { margin: 0; font-size: 19px; color: #1b6f45; }
+#gmail-recipients input[type="email"] {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #b4c6bc;
+  border-radius: 8px;
+  font: inherit;
+}
+#gmail-example { white-space: pre-wrap; }
+#gmail-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid #d5e0da;
+}
+#gmail-list button { flex-shrink: 0; }

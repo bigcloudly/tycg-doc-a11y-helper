@@ -27,6 +27,9 @@
   },
   "web_accessible_resources": [{
     "resources": [
+      "src/gmail.html",
+      "src/gmail.js",
+      "src/gmail-helper.js",
       "src/announcement.html",
       "src/announcement.js",
       "src/announcement-adapter.js",

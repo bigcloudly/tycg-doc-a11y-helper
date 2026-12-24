@@ -358,7 +358,7 @@
 #tycg-html-dialog button:hover { filter: brightness(.95); }
 #tycg-html-dialog :focus-visible { outline: 3px solid #f0a800; outline-offset: 2px; }
 
-#tycg-announcement-dialog {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) {
   box-sizing: border-box;
   width: min(860px, 96vw);
   height: min(920px, 94vh);
@@ -372,11 +372,11 @@
   font: 15px/1.5 system-ui, "Noto Sans TC", sans-serif;
   overflow: hidden;
 }
-#tycg-announcement-dialog::backdrop {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog)::backdrop {
   background: rgba(16, 30, 23, .5);
   backdrop-filter: blur(2px);
 }
-#tycg-announcement-dialog header {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -386,13 +386,13 @@
   background: #ffffff;
   border-bottom: 1px solid #d5e0da;
 }
-#tycg-announcement-dialog h2 {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) h2 {
   font-size: 18px;
   font-weight: 800;
   color: #1b6f45;
   margin: 0;
 }
-#tycg-announcement-dialog button {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) button {
   min-height: 36px;
   padding: 6px 14px;
   border: 1px solid #b4c6bc;
@@ -404,19 +404,19 @@
   font-weight: 700;
   cursor: pointer;
 }
-#tycg-announcement-dialog button:hover {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) button:hover {
   background: #e7f4ed;
   border-color: #1b6f45;
   color: #1b6f45;
 }
-#tycg-announcement-dialog iframe {
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) iframe {
   display: block;
   border: 0;
   width: 100%;
   height: calc(100% - 55px);
   background: #f3f6f4;
 }
-#tycg-announcement-dialog :focus-visible { outline: 3px solid #f0a800; outline-offset: 2px; }
+:is(#tycg-announcement-dialog, #tycg-gmail-dialog) :focus-visible { outline: 3px solid #f0a800; outline-offset: 2px; }
 
 #tycg-accessibility-panel .tycg-a11y-developer {
   display: grid;
