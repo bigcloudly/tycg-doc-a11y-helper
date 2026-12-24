@@ -1,5 +1,5 @@
-- 目前階段：隔離環境與基準測試完成（`chore/setup-python-venv`）
-- 剛完成項目：建置 `.venv`（`pypdf 7.4.2`）並完成 JS 語法檢查、Node 單元測試（55/55）與 Python 單元測試（16/16）全數通過。
-- 關鍵檔案／環境：`.venv\Scripts\python.exe`、`HANDOFF.md`
-- 待辦／已知限制：使用者確認後合併回 `main`，即可開始第一個客製化功能開發。
-- 建議下一棒代理與階段：Antigravity（開工階段，分支：`chore/setup-python-venv`）
+- 目前階段：客製化 ROADMAP 建置與檢核（`chore/customize-roadmap`）
+- 剛完成項目：建立 `ROADMAP.md`（聚焦 Gmail 網頁寄送功能三階段規劃）並完成基準檢查與 Codex 唯讀檢視。
+- 關鍵檔案／環境：`ROADMAP.md`、`HANDOFF.md`
+- 待辦／已知限制：待使用者確認後合併回 `main`，即可依 Phase 1 開立 `feat/` 分支進入功能開發。
+- 建議下一棒代理與階段：Antigravity（收尾確認，分支：`chore/customize-roadmap`）
