@@ -116,6 +116,10 @@ test('公文與手選附件合計恰好 25 MB、超過一位元組及撰寫端�
 });
 
 test('只複用預設帳號，切換帳號後拒絕繼續帶入', async () => {
+  assert.equal(helper.isDefaultGmailTab('https://mail.google.com/mail/u/0/#inbox'), true);
+  assert.equal(helper.isDefaultGmailTab('https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox'), true);
+  assert.equal(helper.isDefaultGmailTab('https://mail.google.com/mail/u/1/#inbox'), false);
+  assert.equal(helper.isDefaultInboxAlias('https://mail.google.com/mail/?tab=rm#inbox'), true);
   const account = { id: 1, url: 'https://mail.google.com/mail/u/1/#inbox', status: 'complete' };
   const preferred = { id: 2, url: helper.buildGmailComposeUrl(), status: 'complete' };
   const tabs = {

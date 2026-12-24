@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 修正完成並已提交，準備唯讀複審與瀏覽器冒煙測試（`feat/gmail-send-phase1`）
-- 剛完成項目：完成 9 項審查清單修正（存檔根目錄驗證、公告橋接來源與公文身分驗證、批核檔警示確認、Gmail 多帳號分頁核對、保護簽名與 To 欄位精準帶入、附件掛載確認、25 MB 合計上限、預覽競態與名單同步）並通過全量單元測試。
-- 關鍵檔案／環境：`src/content.js`、`src/announcement.js`、`src/gmail.js`、`src/gmail-helper.js`、`src/gmail-compose.js`、`src/options.js`、`tests/gmail.test.cjs`
-- 待辦／已知限制：進行 Codex 唯讀複審與 Chrome／Edge 瀏覽器載入冒煙測試。
+- 目前階段：Phase 1 測試與瀏覽器冒煙通過，待 Codex 額度恢復後執行唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：修復含查詢參數之預設 Gmail 網址判斷並通過全量 JS 語法（7 檔）、Node 單元測試（68/68）、Python 單元測試（16/16）及 Edge 未封裝擴充功能載入與 DOM 冒煙測試。
+- 關鍵檔案／環境：`src/gmail-helper.js`、`src/gmail.js`、`src/gmail-compose.js`、`src/content.js`、`src/announcement.js`、`src/options.js`、`tests/gmail.test.cjs`
+- 待辦／已知限制：Codex CLI 於 `Dec 27th, 2026 7:51 AM` 額度重置後執行 `git diff main...HEAD` 唯讀複審，確認無誤再由使用者核准合併回 `main`。
 - 建議下一棒代理與階段：Codex（唯讀複審，分支：`feat/gmail-send-phase1`）

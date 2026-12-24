@@ -158,11 +158,11 @@ var GmailHelper = (() => {
   }
 
   function isDefaultGmailTab(url) {
-    return /^https:\/\/mail\.google\.com\/mail\/u\/0\/(?:#|$)/.test(url);
+    return typeof url === 'string' && /^https:\/\/mail\.google\.com\/mail\/u\/0\/(?:[?#]|$)/.test(url);
   }
 
   function isDefaultInboxAlias(url) {
-    return /^https:\/\/mail\.google\.com\/mail\/(?:#inbox)?$/.test(url);
+    return typeof url === 'string' && /^https:\/\/mail\.google\.com\/mail\/(?:[?#]|$)/.test(url);
   }
 
   function buildGmailComposeUrl() {
