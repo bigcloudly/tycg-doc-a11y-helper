@@ -681,3 +681,32 @@ test('同步期間切換公文保留新附件及發佈狀態', async () => {
     if (stage === 'authorize') assert.match(elements.get('status').textContent, /公文已切換/);
   }
 });
+
+test('取得編輯表單期間切換公文會停止 POST POST', async () => {
+  const { context, fetchCalls } = createHarness();
+  context.applyDraft({ title: '舊公告' });
+  const draft = vm.runInContext('currentDraftMeta', context);
+  context.fetchAnnouncementForm = async url => {
+    context.applyDraft({ title: '新公告' });
+    return { finalUrl: url.href, parsed: { snapshot: { title: '舊公告' } } };
+  };
+  const unchanged = () => vm.runInContext('currentDraftMeta', context) === draft;
+  await assert.rejects(context.updatePublishedDirectly(ENTRY, new URL(ENTRY), {}, [], '舊公告', unchanged), /公告已切換/);
+  assert.equal(fetchCalls.some(call => call.init?.method === 'POST'), false);
+});
+
+test('替換公文後發佈表單排除舊手動附件', async () => {
+  const { context, elements } = createHarness();
+  context.applyDraft({ title: '舊公告' });
+  const input = elements.get('manual-files');
+  input.files = [new File(['test'], 'old.pdf')];
+  Object.defineProperty(input, 'value', {
+    set(value) { if (value === '') this.files = []; }
+  });
+  context.applyDraft({ title: '新公告' });
+  assert.equal(input.files.length, 0);
+  const parsed = context.parseAnnouncementForm(createParsedSchoolDoc('content_title'), ENTRY);
+  const form = context.buildDirectPublishFormData(parsed,
+    { title: '新公告', html: '內容', tags: [], groups: ['19'] }, await context.collectSelectedAttachments());
+  assert.equal(form.has('upfile[]'), false);
+});

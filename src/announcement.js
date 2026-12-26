@@ -39,6 +39,7 @@ function showTitleChoice() {
   $('title-toggle').textContent = usingOriginal ? '改用整理後標題' : '改用原主旨';
 }
 function applyDraft(draft) {
+  clearManualFiles();
   lastPublished = null;
   attachmentRun++;
   attachmentsBusy = '';
@@ -472,10 +473,11 @@ function isRejectedBySchool(resultHtml, payload) {
   if (squash(resultHtml).includes(squash(payload.title))) return false;
   throw new Error('無法確認學校網站是否已儲存。請先到學校網站查看這則公告，不要直接重複發佈。');
 }
-async function updatePublishedDirectly(editUrlStr, entry, payload, attachments = [], publishedTitle = '') {
+async function updatePublishedDirectly(editUrlStr, entry, payload, attachments = [], publishedTitle = '', unchanged = null) {
   report('正在將修改後的公告內容一鍵同步更新至學校網站…');
   const editUrl = new URL(editUrlStr);
   const { parsed, finalUrl } = await fetchAnnouncementForm(editUrl, { allowEdit: true });
+  if (unchanged && !unchanged()) throw new Error('公告已切換至其他公文，已停止同步更新。');
   // The edit link may come from a list page, so make sure it opens this announcement.
   const plain = text => String(text || '').replace(/\s+/g, '');
   const current = plain(parsed.snapshot.title), expected = plain(publishedTitle);
@@ -1295,15 +1297,16 @@ if ($('sync-update')) handle('sync-update', async () => {
     ? [...manualInput.files].map(file => ({ name: file.name, blob: file }))
     : [];
   if (!unchanged()) throw new Error('公文已切換，已停止同步更新。');
+  const nextTitle = $('title').value.trim();
   const updated = await updatePublishedDirectly(syncPublished.editUrl, entry, {
-    title: $('title').value.trim(),
+    title: nextTitle,
     html: data.html,
     tags: selected('tags'),
     groups: selected('groups')
-  }, attachments, syncPublished.title);
+  }, attachments, syncPublished.title, unchanged);
   if (!unchanged()) return;
-  const published = { ...syncPublished, title: $('title').value.trim() };
-  lastPublished = published;
+  lastPublished = { ...syncPublished, title: nextTitle };
+  const published = lastPublished;
   clearManualFiles();
   await persistLastChoice();
   if (syncDraft !== currentDraftMeta || published !== lastPublished) return;

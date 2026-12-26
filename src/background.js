@@ -71,7 +71,9 @@ chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
 
 if (chrome.alarms) {
   const alarmName = 'cleanGmailDrafts';
-  chrome.alarms.create(alarmName, { periodInMinutes: 30 });
+  chrome.alarms.get(alarmName, alarm => {
+    if (!alarm) chrome.alarms.create(alarmName, { periodInMinutes: 30 });
+  });
   chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === alarmName) return clearGmailTab();
   });

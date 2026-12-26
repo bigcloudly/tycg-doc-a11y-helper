@@ -447,6 +447,7 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   const context = vm.createContext({
     crypto, URL, GmailHelper: helper,
     chrome: { alarms: {
+      get: (name, callback) => callback(undefined),
       create: name => { listeners.name = name; },
       onAlarm: { addListener: fn => { listeners.alarm = fn; } }
     }, runtime: { id: 'extension' }, tabs: {
@@ -517,4 +518,25 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   assert.equal(Object.keys(records).length, 2);
   await listeners.updated(1, { status: 'loading', url });
   assert.deepEqual(Object.keys(records), ['other']);
+});
+
+test('草稿清理鬧鐘僅在不存在時建立', () => {
+  const script = readFileSync(require.resolve('../src/background.js'), 'utf8');
+  const setup = script.slice(script.indexOf('if (chrome.alarms)'), script.indexOf('async function clearGmailDraft('));
+  for (const exists of [true, false]) {
+    const created = [];
+    const chrome = {
+      runtime: {},
+      alarms: {
+        get(name, callback) {
+          assert.equal(name, 'cleanGmailDrafts');
+          callback(exists ? { name } : undefined);
+        },
+        create: (name, options) => created.push([name, options.periodInMinutes]),
+        onAlarm: { addListener() {} }
+      }
+    };
+    vm.runInNewContext(setup, { chrome });
+    assert.deepEqual(created, exists ? [] : [['cleanGmailDrafts', 30]]);
+  }
 });
