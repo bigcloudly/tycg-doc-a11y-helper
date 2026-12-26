@@ -1,7 +1,7 @@
 (() => {
   const helper = typeof module !== 'undefined' && module.exports ? require('./gmail-helper.js') : GmailHelper;
   const subjectSelector = 'input[name="subjectbox"]';
-  const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id]';
+  const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"]';
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
@@ -24,7 +24,7 @@
     field.focus();
     check();
     field.value = value;
-    check();
+    check(true);
     field.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
   }
 
@@ -50,9 +50,14 @@
         .find(helper.validateEmail)).filter(Boolean);
   }
 
-  function hasBodyContent(body) {
+  function bodyContent(body) {
     const copy = body.cloneNode(true);
     for (const signature of copy.querySelectorAll('.gmail_signature')) signature.remove();
+    return copy;
+  }
+
+  function hasBodyContent(body) {
+    const copy = bodyContent(body);
     return copy.textContent.replace(/[\u200b-\u200d]/g, '').trim() || copy.querySelector('img, table, hr, a');
   }
 
@@ -69,8 +74,9 @@
         if (helper.validateEmail(email)) addresses.add(email.toLowerCase());
       }
     };
-    collect(page.title);
-    const selector = 'a[aria-label*="@"], [data-ogsr-up], [aria-label*="Google Account"], [aria-label*="Google 帳戶"]';
+    const account = page.title?.match(/(?:^|[-–—]\s*)([^\s<>()，,:;"]+@[a-z0-9.-]+)\s*[-–—]\s*Gmail\b/i);
+    if (account) collect(account[1]);
+    const selector = '[aria-label*="Google Account" i], [aria-label*="Google 帳戶"], [data-ogsr-up]';
     for (const node of page.querySelectorAll(selector)) {
       collect(node.getAttribute('aria-label'));
       collect(node.getAttribute('data-ogsr-up'));
@@ -85,17 +91,35 @@
     }
   }
 
-  function checkDrive(page, box, originalLinks) {
+  const driveSelector = 'a[href*="drive.google.com"]';
+
+  function driveLinks(body) {
+    const counts = new Map();
+    for (const link of body.querySelectorAll(driveSelector)) {
+      const href = link.href;
+      counts.set(href, (counts.get(href) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  function checkDrive(page, box, body, originalLinks) {
     const warning = /Google 雲端硬碟|Google Drive|drive\.google\.com|需要存取權|共用檔案|Share with|Anyone with the link|exceeds the 25 MB|超過 25 MB/i;
-    const dialogs = [box, ...page.querySelectorAll('[role="dialog"], [role="alertdialog"]')];
-    if (dialogs.some(dialog => warning.test(dialog.innerText || dialog.textContent)) ||
-        [...box.querySelectorAll('a[href*="drive.google.com"]')].some(link => !originalLinks.has(link))) {
+    const prompt = /透過 Google 雲端硬碟傳送|改用 Google 雲端硬碟|Google 雲端硬碟連結|Google Drive link|sent via Google Drive|send via Google Drive|需要存取權|共用檔案|Share with|Anyone with the link|exceeds the 25 MB|超過 25 MB/i;
+    const dialogs = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+    const copy = box.cloneNode(true);
+    for (const node of copy.querySelectorAll([bodySelector, subjectSelector, '.gmail_signature', fileSelector].join(', '))) {
+      node.remove();
+    }
+    if ([...dialogs].some(dialog => dialog !== box && warning.test(dialog.innerText || dialog.textContent)) ||
+        prompt.test(copy.textContent) ||
+        [...box.querySelectorAll(driveSelector)].some(link => !body.contains(link)) ||
+        [...driveLinks(body)].some(([href, count]) => count > (originalLinks.get(href) ?? 0))) {
       throw new Error('偵測到 Google Drive 連結或分享權限要求，已停止操作。系統不會自動開放分享權限，請於 Gmail 手動確認。');
     }
   }
 
-  function attachmentsReady(box, files, page, originalLinks) {
-    checkDrive(page, box, originalLinks);
+  function attachmentsReady(box, files, page, body, originalLinks) {
+    checkDrive(page, box, body, originalLinks);
     if (/上傳失敗|上傳錯誤|附件錯誤|附件失敗|upload error|attachment error|error (?:uploading|attaching)|無法(?:上傳|附加)|upload failed|failed to (?:upload|attach)|couldn.t attach/i.test(box.innerText)) {
       throw new Error(attachmentError);
     }
@@ -132,23 +156,24 @@
   }
 
   async function compose(payload, page = document, operation = {}) {
-    const { sessionToken, draftVersion, expectedAccount } = payload;
+    const { sessionToken, draftVersion } = payload;
+    const rule = helper.normalizeExpectedGmailAccount(payload.expectedAccount ?? '');
     const checkActive = () => {
       if (operation.aborted) throw new Error('Gmail 草稿已更新，已中止帶入。');
     };
-    async function ensureActive(check = checkTarget) {
+    async function ensureActive(check = checkDraftState) {
       checkActive();
       check();
       if (sessionToken && globalThis.chrome?.runtime?.sendMessage) {
         const result = await chrome.runtime.sendMessage({
-          type: 'VERIFY_GMAIL_COMPOSE', sessionToken, expectedVersion: draftVersion
+          type: 'VERIFY_GMAIL_COMPOSE', sessionToken, expectedVersion: draftVersion, expectedAccount: rule
         });
         if (!result?.ok) throw new Error(result?.error || 'Gmail 工作階段已失效。');
       }
       checkActive();
       check();
     }
-    const checkPage = () => checkAccount(page, null, expectedAccount);
+    const checkPage = () => checkAccount(page, null, rule);
     const { recipients, title, html, attachments, newTab } = payload;
     if (!Array.isArray(recipients) || !recipients.length || !recipients.every(helper.validateEmail) ||
         typeof title !== 'string' || !title.trim() || /[\x00-\x1f\x7f]/.test(title) ||
@@ -188,7 +213,7 @@
     const body = await waitFor(() => box.querySelector(bodySelector), '找不到 Gmail 郵件內文欄位。');
     function checkTarget() {
       checkActive();
-      checkAccount(page, box, expectedAccount);
+      checkAccount(page, box, rule);
       const candidates = candidateSubjects();
       if (candidates.length !== 1 || candidates[0] !== subject) throw new Error('Gmail 撰寫視窗已變更。');
       if (!box.isConnected || !subject.isConnected || !body.isConnected ||
@@ -207,15 +232,33 @@
       throw new Error('撰寫視窗已有草稿，請重新帶入。');
     }
     const expected = new Set();
+    let subjectWritten = false;
+    let writtenBody;
+    function checkDraftState(pendingInput, waiting = false) {
+      checkTarget();
+      const target = toField(box);
+      const actual = target ? toAddresses(target.row) : [];
+      const chips = [...box.querySelectorAll(chipSelector)].filter(chip =>
+        !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'));
+      if (chips.length !== actual.length || actual.length > expected.size ||
+          new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
+          (!waiting && actual.length !== expected.size) ||
+          [...box.querySelectorAll(recipientSelector)].some(input => input !== pendingInput && input.value) ||
+          subject.value !== (subjectWritten ? title : '') ||
+          (writtenBody === undefined ? hasBodyContent(body) :
+            !hasBodyContent(body) || bodyContent(body).textContent !== writtenBody)) {
+        throw new Error('Gmail 草稿內容已變更，已中止帶入。');
+      }
+      return actual.length === expected.size;
+    }
     for (const email of recipients) {
       const { input } = await waitFor(findTo, missingTo);
       const checkInput = () => {
         checkTarget();
         if (!input.isConnected || !box.contains(input)) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
       };
-      await ensureActive(checkInput);
-      checkInput();
-      setValue(input, email, checkInput);
+      await ensureActive(() => { checkInput(); checkDraftState(); });
+      setValue(input, email, () => { checkInput(); checkDraftState(input); });
       checkInput();
       for (const type of ['keydown', 'keypress', 'keyup']) {
         input.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13,
@@ -227,32 +270,32 @@
       expected.add(email.toLowerCase());
       await waitFor(() => {
         checkInput();
-        const target = findTo();
-        if (!target) return false;
-        const actual = toAddresses(target.row);
-        return actual.length === expected.size && [...expected].every(address => actual.includes(address));
+        const ready = checkDraftState(input, true);
+        return ready && !input.value;
       }, 'Gmail 未確認收件人，請檢查撰寫視窗。');
     }
     await ensureActive();
-    checkTarget();
-    setValue(subject, title, checkTarget);
+    setValue(subject, title, written => {
+      subjectWritten = written === true;
+      checkDraftState();
+    });
     await ensureActive();
-    checkTarget();
     body.focus();
-    checkTarget();
+    checkDraftState();
     const signature = body.querySelector('.gmail_signature');
     if (signature) body.prepend(template.content);
     else body.replaceChildren(template.content);
+    writtenBody = bodyContent(body).textContent;
     body.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    checkDraftState();
     if (files.length) {
       const transfer = new DataTransfer();
       for (const file of files) transfer.items.add(file);
       const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
         box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
-      const originalLinks = new Set(body.querySelectorAll('a[href*="drive.google.com"]'));
       await ensureActive();
-      checkTarget();
-      checkDrive(page, box, originalLinks);
+      const originalLinks = driveLinks(body);
+      checkDrive(page, box, body, originalLinks);
       if (input) {
         input.files = transfer.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -261,8 +304,8 @@
       }
       let readySince;
       await waitFor(() => {
-        checkTarget();
-        if (!attachmentsReady(box, files, page, originalLinks)) {
+        checkDraftState();
+        if (!attachmentsReady(box, files, page, body, originalLinks)) {
           readySince = undefined;
           return false;
         }
@@ -271,8 +314,7 @@
         return now - readySince >= 300;
       }, attachmentError);
       await ensureActive();
-      checkTarget();
-      checkDrive(page, box, originalLinks);
+      checkDrive(page, box, body, originalLinks);
     }
   }
 

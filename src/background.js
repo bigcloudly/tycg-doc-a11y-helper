@@ -170,11 +170,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     const key = 'gmailDraft:' + message.sessionToken;
-    chrome.storage.session.get(key).then(records => {
-      const session = records[key];
-      sendResponse(session && session.expiresAt > Date.now() &&
-        (session.draftVersion ?? 1) === message.expectedVersion ? { ok: true } : failure);
-    }).catch(() => sendResponse(failure));
+    Promise.all([chrome.storage.session.get(key), chrome.storage.local.get({ gmailExpectedAccount: '' })])
+      .then(([records, settings]) => {
+        const session = records[key];
+        if (!session || session.expiresAt <= Date.now() || session.draftVersion !== message.expectedVersion) {
+          return sendResponse(failure);
+        }
+        const rule = GmailHelper.normalizeExpectedGmailAccount(settings.gmailExpectedAccount);
+        sendResponse(rule === message.expectedAccount ? { ok: true } :
+          { ok: false, error: '預期寄件帳號設定已變更，請重新確認後再帶入。' });
+      }).catch(() => sendResponse(failure));
     return true;
   }
   if (message?.type === 'REGISTER_GMAIL_DRAFT') {

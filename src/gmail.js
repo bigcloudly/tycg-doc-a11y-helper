@@ -19,6 +19,10 @@ function showAccountNotice(rule) {
 }
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.gmailExpectedAccount) {
+    if (composing) {
+      accountChanged = true;
+      abortCompose();
+    }
     showAccountNotice(changes.gmailExpectedAccount.newValue ?? '');
   }
 });
@@ -168,6 +172,15 @@ function requestParent(type, payload = {}) {
 let sessionReadQueue = Promise.resolve();
 let activeComposeTabId;
 let activeComposeId;
+let accountChanged = false;
+
+function abortCompose() {
+  if (activeComposeTabId != null && activeComposeId) {
+    chrome.tabs.sendMessage(activeComposeTabId, {
+      type: 'GMAIL_COMPOSE_ABORT', composeId: activeComposeId
+    }).catch(() => {});
+  }
+}
 window.addEventListener('message', async event => {
   if (event.source !== parent || parent === window || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
   const data = event.data;
@@ -203,11 +216,7 @@ window.addEventListener('message', async event => {
     const reopen = session.reopen === true &&
       current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
     if (composing) {
-      if (activeComposeTabId != null && activeComposeId) {
-        chrome.tabs.sendMessage(activeComposeTabId, {
-          type: 'GMAIL_COMPOSE_ABORT', composeId: activeComposeId
-        }).catch(() => {});
-      }
+      abortCompose();
       const next = { draft: session.draft, draftVersion };
       if (reopen && !queuedDraft) {
         queuedReopen = next;
@@ -447,11 +456,13 @@ async function checkGmailTab(tabId) {
 $('compose').onclick = async () => {
   if (composing) return;
   composing = true;
+  accountChanged = false;
   $('compose').disabled = true;
   const read = sessionRead;
   const expired = '草稿已逾期或清除，請重新開啟公文。';
   const updated = '草稿已更新，請重新確認後再帶入 Gmail。';
   function checkDraft() {
+    if (accountChanged) throw new Error('預期寄件帳號設定已變更，請重新確認後再帶入。');
     if (expectedAccount === undefined) throw new Error('尚未載入 Gmail 帳號設定。');
     if (!sessionToken || !(sessionExpiresAt > Date.now())) throw new Error(expired);
     if (queuedDraft || queuedReopen || read !== sessionRead || appliedRead !== sessionRead) {
