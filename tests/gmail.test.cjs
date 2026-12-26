@@ -1170,13 +1170,14 @@ function announcementPreview(sendMessage) {
     })
   };
   const context = vm.createContext({
+    window: { addEventListener() {} },
     document, sendMessage, crypto: require('node:crypto'),
     chrome: { runtime: { getURL: path => path } },
     bindPreviewBridge() {}
   });
   const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
   vm.runInContext(script.slice(script.indexOf('const previewDrafts ='), script.indexOf('async function browserArchiveFiles')), context);
-  return { open: context.showIntegratedAnnouncement, dialogs, messages };
+  return { open: context.showIntegratedAnnouncement, preview: context.showIntegratedPreview, dialogs, messages };
 }
 
 test('公告開啟回傳 Promise，註冊失敗後下一次仍可開啟', async () => {
@@ -1208,4 +1209,28 @@ test('首次並發開啟只建立一個公告視窗，同來源重開保留內�
   assert.notEqual(second.sessionToken, first.sessionToken);
   assert.equal(messages[0].type, 'ANNOUNCEMENT_REOPENED');
   assert.equal(messages[0].sessionToken, second.sessionToken);
+});
+
+test('Gmail 工作階段失效後移除舊視窗並以新 token 重建', async () => {
+  const requests = [];
+  const h = announcementPreview(request => {
+    requests.push(request);
+    if (request.sessionToken) return { ok: false, error: 'Gmail 工作階段已失效。' };
+    return { ok: true, sessionToken: 'token-' + requests.length, draftVersion: 1 };
+  });
+  const draft = { documentNo: '115001', html: '<p>內容</p>' };
+  const open = () => h.preview('gmail', draft);
+  await open();
+  const old = h.dialogs[0];
+  let closed = false;
+  old.close = () => { closed = true; };
+  old.remove = () => h.dialogs.shift();
+  await open();
+  assert.equal(closed, true);
+  assert.equal(h.dialogs.length, 1);
+  assert.notEqual(h.dialogs[0], old);
+  assert.equal(requests[2].sessionToken, undefined);
+  assert.equal(requests[2].draft.html, draft.html);
+  await open();
+  assert.equal(requests[3].sessionToken, 'token-3');
 });

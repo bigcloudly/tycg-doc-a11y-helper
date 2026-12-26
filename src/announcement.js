@@ -83,7 +83,7 @@ window.addEventListener('message', async event => {
   if (read !== announcementRead || session?.origin !== event.origin ||
       !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now() || !session.draft) return;
   const { draft } = session;
-  if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
+  if (type === 'ANNOUNCEMENT_REOPENED' && parentDraftReceived) {
     // Attachments may have been downloaded since this window was last shown.
     if (draft.documentNo !== currentDraftMeta.documentNo) return;
     announcementToken = sessionToken;

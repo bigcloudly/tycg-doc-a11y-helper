@@ -973,7 +973,15 @@ async function openIntegratedPreview(kind, draft, replaceExisting) {
     if (gmail) {
       const next = replace ? draft : { ...draft, html: previous.html, sourceText: previous.sourceText };
       const { sessionToken, draftVersion } = gmailSessions.get(existing);
-      const session = await registerGmailPreview(next, sessionToken, !replace, replace ? undefined : draftVersion);
+      let session;
+      try {
+        session = await registerGmailPreview(next, sessionToken, !replace, replace ? undefined : draftVersion);
+      } catch (error) {
+        if (!/^Gmail 工作階段已(?:失效|逾期)。?$/.test(error.message)) throw error;
+        existing.close?.();
+        existing.remove?.();
+        return createIntegratedPreview(kind, next);
+      }
       if (session.draftVersion < gmailSessions.get(existing).draftVersion) return;
       gmailSessions.set(existing, session);
       previewDrafts.set(existing, next);
@@ -988,6 +996,14 @@ async function openIntegratedPreview(kind, draft, replaceExisting) {
     existing.showModal();
     return;
   }
+  return createIntegratedPreview(kind, draft);
+}
+
+async function createIntegratedPreview(kind, draft) {
+  const gmail = kind === 'gmail';
+  const prefix = kind.toUpperCase();
+  const origin = chrome.runtime.getURL('');
+  const id = 'tycg-' + kind + '-dialog';
   const dialog = document.createElement('dialog');
   if (gmail) {
     gmailSessions.set(dialog, await registerGmailPreview(draft));

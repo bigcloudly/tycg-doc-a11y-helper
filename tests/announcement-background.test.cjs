@@ -1007,3 +1007,14 @@ test('公告只採用同源且未過期的工作階段草稿', async () => {
   assert.equal(vm.runInContext('currentDraftMeta.archiveFolder', h.context), records[key].draft.archiveFolder);
   assert.equal(vm.runInContext('currentDraftMeta.rootFolder', h.context), testDraft.rootFolder);
 });
+
+test('首次套用前收到 ANNOUNCEMENT_REOPENED 會帶入草稿與 token', async () => {
+  const h = createHarness({ embedded: true });
+  const sessionToken = crypto.randomUUID();
+  const draft = { documentNo: '115001', title: '公告', html: '<p>內容</p>' };
+  await sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken, draft });
+  assert.equal(h.elements.get('body').value, draft.html);
+  assert.equal(vm.runInContext('currentDraftMeta.documentNo', h.context), draft.documentNo);
+  assert.equal(vm.runInContext('parentDraftReceived', h.context), true);
+  assert.equal(vm.runInContext('announcementToken', h.context), sessionToken);
+});
