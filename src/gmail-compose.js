@@ -477,12 +477,14 @@
     let undoGoneAt;
     let disconnected = false;
     let timer;
+    let observer;
     let finished = false;
     const result = new Promise((resolve, reject) => {
       function finish(error) {
         if (finished) return;
         finished = true;
         clearInterval(timer);
+        observer?.disconnect();
         operation.cancel = undefined;
         box.removeEventListener('click', click, true);
         box.removeEventListener('keydown', keydown, true);
@@ -517,8 +519,7 @@
         const closed = !box.isConnected;
         if (disconnected && !closed) return operation.cancel();
         disconnected = closed;
-        hadOtherCompose ||= [...page.querySelectorAll(subjectSelector)].some(field =>
-          field !== subject && field.getClientRects?.().length);
+        hadOtherCompose ||= [...page.querySelectorAll(subjectSelector)].some(field => field !== subject);
         if (!started) {
           if (closed) operation.cancel();
           return;
@@ -551,6 +552,21 @@
         if (Date.now() - undoGoneAt >= 1500) finish();
       }
       page.addEventListener('click', undo, true);
+      const root = page.body || page.documentElement;
+      if (typeof MutationObserver === 'function' && root) {
+        observer = new MutationObserver(records => {
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if ((node !== subject && node.matches?.(subjectSelector)) ||
+                  [...(node.querySelectorAll?.(subjectSelector) || [])].some(field => field !== subject)) {
+                hadOtherCompose = true;
+                return;
+              }
+            }
+          }
+        });
+        observer.observe(root, { childList: true, subtree: true });
+      }
       timer = setInterval(poll, 100);
       box.addEventListener('click', click, true);
       if (button) {

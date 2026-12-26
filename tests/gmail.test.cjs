@@ -383,7 +383,24 @@ test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後�
   assert.equal(read.ok, true, read.error);
   assert.equal(helper.validateHelperReadResponse(read, 'a.pdf').base64, 'AID/');
   assert.equal(read.buffer, undefined);
-  const part = await context.bridge('READ_BROWSER_FILE', '115001', { filename: 'a.pdf', offset: 1, chunkBytes: 1 });
+  Object.assign(context, { setTimeout, clearTimeout });
+  const segment = payload => context.bridge('READ_BROWSER_FILE', '115001', {
+    filename: 'a.pdf', chunkBytes: 1, ...payload
+  });
+  const first = await segment({ offset: 0 });
+  assert.ok(first.readId);
+  context.browserArchiveFiles = async (_, name) => ({
+    ok: true, name, buffer: Uint8Array.from([1, 2, 3]).buffer
+  });
+  for (const readId of [undefined, crypto.randomUUID()]) {
+    assert.equal((await segment({ offset: 1, readId })).ok, false);
+  }
+  const part = await segment({ offset: 1, readId: first.readId });
+  assert.equal(part.readId, first.readId);
+  const last = await segment({ offset: 2, readId: first.readId });
+  assert.equal(last.base64, '/w==');
+  assert.equal(last.done, true);
+  assert.equal((await segment({ offset: 2, readId: first.readId })).ok, false);
   assert.equal(part.base64, 'gA==');
   assert.equal(part.chunkSize, 1);
   assert.equal(part.done, false);
@@ -416,7 +433,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   class SimulatedEvent {
     constructor(type, options) { Object.assign(this, options, { type }); }
   }
-  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location', 'chrome'];
+  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location', 'chrome', 'MutationObserver'];
   const originals = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   t.after(() => {
     globals.forEach((key, index) => {
@@ -435,7 +452,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   });
   globalThis.document = { createElement: template };
   for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
-    'manual-discard-click', 'manual-other', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
@@ -590,7 +607,17 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const subject = { ...field(), isConnected: true, closest: () => box, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
     const subjects = /^(auto|manual)-/.test(scenario) && scenario !== 'auto-initial-other' ? [] : [previous];
+    let notifyMutation;
+    globalThis.MutationObserver = class {
+      constructor(callback) { notifyMutation = callback; }
+      observe(root, options) {
+        assert.equal(root, page.body);
+        assert.deepEqual(options, { childList: true, subtree: true });
+      }
+      disconnect() { notifyMutation = undefined; }
+    };
     const page = {
+      body: {},
       title: scenario === 'from-only' ? '' : 'alice-bob@example.com - Gmail',
       createElement: template,
       querySelectorAll: selector => {
@@ -708,7 +735,12 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         if (scenario === 'manual-other') {
           const query = page.querySelectorAll;
           page.querySelectorAll = selector => selector.includes('subjectbox') ?
-            [{ getClientRects: () => [1] }] : query(selector);
+            [{ getClientRects: () => [] }] : query(selector);
+        }
+        if (scenario === 'manual-transient') {
+          notifyMutation([{ addedNodes: [{
+            querySelectorAll: selector => selector.includes('subjectbox') ? [{}] : []
+          }] }]);
         }
         poll();
         if (undoVisible) {
@@ -735,6 +767,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         await Promise.resolve();
         assert.equal(reports.length, ['auto-send', 'manual-send'].includes(scenario) ? 1 : 0, scenario);
         assert.equal(listeners.size, 0);
+        assert.equal(notifyMutation, undefined);
       }
       globalThis.setInterval.mock.restore();
       clock.mock.restore();
@@ -1448,10 +1481,11 @@ test('超過 12 MiB 的瀏覽器附件分段讀取、傳送與還原', async () 
     GmailHelper: helper, draft: {}, maxAttachmentMb: 25,
     archive: { sourceKey: 'key', files: [file], folder: '', browserSubFolder: 'test' },
     sourceKey: () => 'key', checkGmailTab: async () => {},
-    requestParent: async (_, { offset, chunkBytes }) => {
+    requestParent: async (_, { offset, chunkBytes, readId }) => {
+      assert.equal(readId, offset ? 'snapshot' : undefined);
       offsets.push(offset);
       const data = bytes.subarray(offset, offset + chunkBytes);
-      return { ...file, ok: true, offset, chunkSize: data.length, done: offset + data.length === file.size,
+      return { ...file, ok: true, readId: 'snapshot', offset, chunkSize: data.length, done: offset + data.length === file.size,
         base64: data.toString('base64') };
     },
     chrome: { tabs: { sendMessage: async (_, message) => {

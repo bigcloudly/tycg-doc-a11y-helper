@@ -436,15 +436,19 @@ async function readArchiveFile(file, folder, browserSubFolder = archive.browserS
   const CHUNK_RAW_BYTES = 12 * 1024 * 1024;
   const chunks = [];
   let offset = 0;
+  let readId;
   do {
     const data = await requestParent('READ_BROWSER_FILE', {
       filename: GmailHelper.checkFilename(file.name),
       expectedSubFolder: GmailHelper.checkFilename(browserSubFolder),
-      ...(file.size > CHUNK_RAW_BYTES && { offset, chunkBytes: CHUNK_RAW_BYTES })
+      ...(file.size > CHUNK_RAW_BYTES && { offset, chunkBytes: CHUNK_RAW_BYTES }),
+      ...(offset > 0 && { readId })
     });
+    if (offset === 0) readId = data.readId;
     const length = Math.min(CHUNK_RAW_BYTES, file.size - offset);
     if (current !== draft || data.ok !== true || data.name !== file.name || data.size !== file.size ||
-        (file.size > CHUNK_RAW_BYTES && (data.offset !== offset || data.chunkSize !== length ||
+        (file.size > CHUNK_RAW_BYTES && (typeof readId !== 'string' || !readId || data.readId !== readId ||
+          data.offset !== offset || data.chunkSize !== length ||
           data.done !== (offset + length === file.size) || data.base64?.length !== Math.ceil(length / 3) * 4))) {
       throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
     }
