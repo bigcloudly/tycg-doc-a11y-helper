@@ -83,9 +83,8 @@ window.addEventListener('message', async event => {
   if (read !== announcementRead || session?.origin !== event.origin ||
       !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now() || !session.draft) return;
   const { draft } = session;
-  if (type === 'ANNOUNCEMENT_REOPENED' && parentDraftReceived) {
+  if (type === 'ANNOUNCEMENT_REOPENED' && parentDraftReceived && draft.documentNo === currentDraftMeta.documentNo && String(draft.title || '').replace(/\s+/g, ' ').trim() === originalTitle) {
     // Attachments may have been downloaded since this window was last shown.
-    if (draft.documentNo !== currentDraftMeta.documentNo) return;
     announcementToken = sessionToken;
     const paths = {
       browserFolder: String(draft.browserFolder || ''),

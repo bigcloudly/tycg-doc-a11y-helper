@@ -572,7 +572,7 @@ test('opening the announcement downloads missing attachments, then follows conve
   await h.elements.get('publish').click();
   assert.match(h.elements.get('status').textContent, /正在下載公文附件，還沒有發佈/);
   assert.equal(h.fetchCalls.filter(c => c.init?.method === 'POST' && c.url.startsWith(SITE)).length, 0);
-  await sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), documentNo: '115001', rootFolder: 'D:\\公文', archiveFolder: 'D:\\公文\\測試' });
+  await sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), draft: testDraft });
   assert.equal(h.parentMessages.length, 1);
 
   state.reports['附件1_轉檔結果.txt'] = '正在背景轉換，請稍候。';
@@ -1016,5 +1016,20 @@ test('首次套用前收到 ANNOUNCEMENT_REOPENED 會帶入草稿與 token', asy
   assert.equal(h.elements.get('body').value, draft.html);
   assert.equal(vm.runInContext('currentDraftMeta.documentNo', h.context), draft.documentNo);
   assert.equal(vm.runInContext('parentDraftReceived', h.context), true);
+  assert.equal(vm.runInContext('announcementToken', h.context), sessionToken);
+});
+
+test('公文 A 已載入且 B 尚未套用時，重開 B 會取代草稿與 token', async () => {
+  const h = createHarness({ embedded: true });
+  const draftA = { documentNo: '115001', title: '公告 A', html: '<p>內容 A</p>' };
+  const draftB = { documentNo: '115002', title: '公告 B', html: '<p>內容 B</p>' };
+  await sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: draftA });
+  assert.equal(h.elements.get('body').value, draftA.html);
+
+  const sessionToken = crypto.randomUUID();
+  await sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken, draft: draftB });
+  assert.equal(h.elements.get('title').value, draftB.title);
+  assert.equal(h.elements.get('body').value, draftB.html);
+  assert.equal(vm.runInContext('currentDraftMeta.documentNo', h.context), draftB.documentNo);
   assert.equal(vm.runInContext('announcementToken', h.context), sessionToken);
 });
