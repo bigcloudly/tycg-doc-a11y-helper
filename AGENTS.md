@@ -106,11 +106,11 @@
 
 - **日常開發（Commit 前門檻）**：
   - 涉及程式碼時，每次本機 Commit 前，必須執行受影響模組對應的 JS 語法檢查（`node --check`）或 Node / Python 單元測試並全數通過。
-  - 純文件／設定檔變更（如 `.md`、`.codexignore`）須執行 `git diff --check` 並檢查 UTF-8 無 BOM。修改忽略規則時須驗證匹配結果，修改交接檔時須檢查交接格式。
+  - 純文件／設定檔變更（如 `.md`、`.codexignore`）須於精準 `git add` 後執行 `git diff --cached --check` 並檢查 UTF-8 無 BOM。修改忽略規則時須驗證匹配結果，修改交接檔時須檢查交接格式。
 - **合併進 `main` 前（發布前門檻）**：
-  - 執行完整 JS 語法檢查與 Node / Python 單元測試。
-  - 完成 Codex 唯讀 Code Review 並修復待修正清單。
-  - 由 Antigravity 完成瀏覽器實際載入與冒煙測試，並於使用者確認後始得合併。
+  - 涉及程式碼時，須執行完整 JS 語法檢查與 Node / Python 單元測試，並由 Antigravity 完成瀏覽器實際載入與冒煙測試。
+  - 純文件／設定檔變更（未更動程式碼與擴充功能資源）免執行瀏覽器冒煙測試，須完成上述文件／格式檢查。
+  - 所有變更合併前皆須完成 Codex 唯讀 Code Review 並修復待修正清單，並於使用者確認後始得合併。
 
 ---
 
