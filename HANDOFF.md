@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 無文號 Monica 快照修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：完成 `sourceText` 快照記錄與比對、補齊無文號 Monica 改寫與切換攔截回歸測試；通過 8 檔 JS 語法、全量純 Node 與本機助手整合測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
-- 關鍵檔案／環境：`src/content.js`、`tests/gmail.test.cjs`
+- 目前階段：Phase 1 無文號資料夾隔離修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：以主旨與正規化內文穩定雜湊區分無文號資料夾並隔離瀏覽器附件讀取（缺文號與內文時拒絕自動讀取）；通過 8 檔 JS 語法、81/81 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
+- 關鍵檔案／環境：`src/content.js`、`tests/archive.test.cjs`、`tests/gmail.test.cjs`
 - 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
 - 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）

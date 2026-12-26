@@ -61,6 +61,18 @@ test('folder uses Taipei date, safe subject and document identity', () => {
   assert.ok(longName.endsWith('_12345'));
 });
 
+test('同日同主旨無文號公文依正規化內文區分資料夾', () => {
+  const { context } = setup();
+  const date = new Date('2026-09-09T00:00:00Z');
+  const first = { subject: '研習通知', text: '第一場\n上午' };
+  const name = context.buildArchiveFolderName(first, date);
+  assert.match(name, /^1150909-研習通知_[a-z0-9]{10}$/);
+  assert.notEqual(name, context.buildArchiveFolderName({ ...first, text: '第二場\n上午' }, date));
+  assert.equal(name, context.buildArchiveFolderName({
+    subject: ' 研習通知 ', text: '第一場 \r\n上午\n'
+  }, date));
+});
+
 function mergedTree(context, specs) {
   const labels = specs.map(([title, names]) => {
     const files = names.map(innerText => ({ innerText }));

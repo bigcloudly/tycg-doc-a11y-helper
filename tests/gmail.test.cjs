@@ -5,6 +5,51 @@ const vm = require('node:vm');
 const helper = require('../src/gmail-helper.js');
 const { compose } = require('../src/gmail-compose.js');
 
+test('無文號公文附件隔離與缺少識別時拒絕讀取', async () => {
+  const context = vm.createContext({
+    window: { top: 1, self: 2 }, document: { body: { innerText: '' } },
+    location: { href: 'https://edms.tycg.gov.tw/document' }
+  });
+  vm.runInContext(readFileSync(require.resolve('../src/content.js'), 'utf8'), context);
+  const first = { subject: '研習通知', text: '第一場' };
+  const second = { ...first, text: '第二場' };
+  const folders = new Map();
+  for (const [data, name] of [[first, 'a.pdf'], [second, 'b.pdf'], [null, 'old.pdf']]) {
+    const folder = data ? context.buildArchiveFolderName(data, new Date('2026-01-01T00:00:00Z')) :
+      '1150101-研習通知';
+    const file = { kind: 'file', getFile: async () => ({
+      name, size: 1, arrayBuffer: async () => new ArrayBuffer(1)
+    }) };
+    folders.set(folder, {
+      kind: 'directory',
+      entries: () => [[name, file]],
+      async getFileHandle(filename) {
+        if (filename !== name) throw new Error('NotFoundError');
+        return file;
+      }
+    });
+  }
+  context.root = {
+    entries: () => folders.entries(),
+    getDirectoryHandle: async name => folders.get(name)
+  };
+  vm.runInContext('selectedDirectoryHandle = root', context);
+  for (const [data, own, other] of [[first, 'a.pdf', 'b.pdf'], [second, 'b.pdf', 'a.pdf']]) {
+    const { files } = await context.browserArchiveFiles(data);
+    assert.equal(files.length, 1);
+    assert.equal(files[0].name, own);
+    assert.equal((await context.browserArchiveFiles(data, own)).name, own);
+    await assert.rejects(context.browserArchiveFiles(data, other), /NotFoundError/);
+  }
+  context.root.entries = context.root.getDirectoryHandle = () => assert.fail('不得查找資料夾');
+  for (const text of [undefined, '  ']) {
+    const data = { subject: first.subject, text };
+    assert.equal(await context.findBrowserArchiveFolder(data), null);
+    assert.equal((await context.browserArchiveFiles(data)).files.length, 0);
+    await assert.rejects(context.browserArchiveFiles(data, 'old.pdf'), /手動選擇/);
+  }
+});
+
 test('Email 格式、長度、分隔符號及大小寫去重', () => {
   assert.equal(helper.validateEmail('a.b+tag@sub.example.com'), true);
   for (const email of [null, 'a..b@example.com', 'a@-example.com', 'a@localhost', 'a@example.com\n',

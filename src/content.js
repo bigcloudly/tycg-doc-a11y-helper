@@ -677,6 +677,18 @@ async function downloadDocumentAndAttachments() {
   return runArchiveAction("all");
 }
 
+function documentIdentityHash(data) {
+  const subject = String(data.subject || "").replace(/\s+/g, " ").trim();
+  const identity = JSON.stringify([subject, normalizeText(data.text)]);
+  let low = 0x811c9dc5;
+  let high = 0x9e3779b9;
+  for (let i = 0; i < identity.length; i++) {
+    low = Math.imul(low ^ identity.charCodeAt(i), 0x01000193);
+    high = Math.imul(high ^ identity.charCodeAt(identity.length - 1 - i), 0x01000193);
+  }
+  return ((high >>> 0) * 0x100000 + (low & 0xfffff)).toString(36).padStart(10, "0");
+}
+
 function buildArchiveFolderName(data, date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit"
@@ -686,18 +698,21 @@ function buildArchiveFolderName(data, date = new Date()) {
   const subject = String(data.subject || "").replace(/\s+/g, " ").trim() || `公文${data.documentNo || "未命名"}`;
   const safeSubject = subject.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "");
   // Keep room for attachment names within common Windows path limits.
-  const suffix = data.documentNo ? `_${data.documentNo}` : "";
+  let suffix = "";
+  if (data.documentNo) suffix = `_${data.documentNo}`;
+  else if (data.subject || data.text) suffix = `_${documentIdentityHash(data)}`;
   const title = safeSubject.slice(0, 80 - suffix.length).replace(/[. ]+$/g, "") + suffix;
   return `${day}-${title || "公文"}`;
 }
 
-// Folders are named <民國日期>-<主旨>_<文號>. 文號 alone can repeat between agencies.
+// Match the complete subject and document number or identity hash across archive dates.
 function archiveFolderTail(folderName) {
   return folderName.replace(/^\d{7}-/, "");
 }
 
 async function findBrowserArchiveFolder(data) {
-  if (!data.documentNo || typeof selectedDirectoryHandle?.entries !== "function") return null;
+  if (!data.documentNo && !String(data.text || "").trim()) return null;
+  if (typeof selectedDirectoryHandle?.entries !== "function") return null;
   const tail = archiveFolderTail(buildArchiveFolderName(data));
   let newest = null, newestName = "";
   for await (const [name, handle] of selectedDirectoryHandle.entries()) {
@@ -977,6 +992,10 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
 }
 
 async function browserArchiveFiles(data, filename) {
+  if (!data.documentNo && !String(data.text || "").trim()) {
+    if (filename !== undefined) throw new Error("缺少公文識別資料，請手動選擇附件。");
+    return { files: [] };
+  }
   if (!selectedDirectoryHandle) return { files: [] };
   const sub = await findBrowserArchiveFolder(data) ||
     await selectedDirectoryHandle.getDirectoryHandle(buildArchiveFolderName(data)).catch(error => {
