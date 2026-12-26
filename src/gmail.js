@@ -230,8 +230,14 @@ async function approvedFolder(current) {
   return GmailHelper.validateArchiveFolder(current.rootFolder, current.archiveFolder, archiveRootFolder, current.expectedArchiveName);
 }
 
+function hasDraftArchiveSource(target) {
+  return Boolean((target?.archiveFolder || target?.rootFolder || target?.browserFolder) &&
+    (target?.expectedArchiveName || target?.documentNo));
+}
+
 async function listFiles() {
   const current = draft;
+  if (!hasDraftArchiveSource(current)) return { folder: '', files: [] };
   const folder = await approvedFolder(current);
   if (current !== draft) throw new Error('公文已變更，請重新掃描。');
   if (folder) {
@@ -330,8 +336,7 @@ async function scanAttachments() {
   $('rescan').disabled = true;
   hint.textContent = '正在掃描公文附件…';
   try {
-    if ((!draft.archiveFolder && !draft.rootFolder && !draft.browserFolder) ||
-        (!draft.expectedArchiveName && !draft.documentNo)) {
+    if (!hasDraftArchiveSource(draft)) {
       hint.textContent = '請由下方手動選擇電腦檔案。';
       return;
     }
@@ -353,6 +358,7 @@ async function scanAttachments() {
       const reports = result.files.filter(file => /_轉檔結果\.txt$/i.test(file.name));
       let waiting = false;
       for (const report of reports) {
+        if (version !== scanVersion) return;
         const data = await readArchiveFile(report, result.folder);
         const text = new TextDecoder().decode(Uint8Array.from(atob(data.base64), char => char.charCodeAt(0)));
         if (!/轉檔(?:啟動)?失敗/.test(text) && (text.match(/已完成：|轉換失敗：/g) || []).length < 2) waiting = true;
@@ -362,6 +368,7 @@ async function scanAttachments() {
       if (Date.now() > deadline) throw new Error('轉檔尚未完成，請稍後重新掃描。');
       hint.textContent = 'Word／Excel 附件轉檔中，完成後會更新清單。';
       await new Promise(resolve => setTimeout(resolve, 3000));
+      if (version !== scanVersion) return;
       result = await listFiles();
     }
     if (version === scanVersion) {

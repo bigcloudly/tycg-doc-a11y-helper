@@ -648,7 +648,7 @@ async function loadArchiveAttachments() {
   setAttachmentsHint(files.length
     ? `已偵測到本次公文資料夾共 ${files.length} 個附件（已自動預選可公開的 PDF／ODF 檔案，可自由調整勾選）。`
     : '目前尚未偵測到本次公文的已下載附件（可按「重新掃描公文附件」再試一次，或直接從下方手動選擇檔案）。');
-  return { files, reports };
+  return { files, reports, folder: archiveSourceMode === 'helper' ? resolvedArchiveFolder : '' };
 }
 // name -> { checked, size, ext } for the files on screen, so a rescan keeps the user's ticks.
 let attachmentChoices = new Map();
@@ -677,12 +677,13 @@ function setAttachmentsHint(text) {
 let attachmentsBusy = '';
 let attachmentsBusyAcknowledged = '';
 let attachmentRun = 0;
-async function isConversionFinished(report) {
+async function isConversionFinished(report, folder) {
+  if (!folder) return false;
   try {
     const res = await fetch(`${HELPER_URL}/read-file-base64`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: resolvedArchiveFolder, filename: report.name })
+      body: JSON.stringify({ folder, filename: report.name })
     });
     const data = await res.json();
     if (!data?.ok || !data.base64) return false;
@@ -696,11 +697,12 @@ async function followConversions(run) {
   let last = '', steady = 0;
   const deadline = Date.now() + 6 * 60 * 1000;
   while (run === attachmentRun) {
-    const { files, reports } = await loadArchiveAttachments();
+    const { files, reports, folder } = await loadArchiveAttachments();
     if (run !== attachmentRun) return;
     if (archiveSourceMode !== 'helper' || !reports.length) break;
     for (const report of reports) {
-      if (!finished.has(report.name) && await isConversionFinished(report)) finished.add(report.name);
+      if (run !== attachmentRun) return;
+      if (!finished.has(report.name) && await isConversionFinished(report, folder)) finished.add(report.name);
     }
     if (run !== attachmentRun) return;
     const waiting = reports.filter(report => !finished.has(report.name)).length;

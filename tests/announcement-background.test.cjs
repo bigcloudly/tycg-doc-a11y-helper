@@ -734,3 +734,20 @@ test('切換無文號公告後舊下載回覆不可解除新等待', async () =>
   assert.match(hint.textContent, /手動選擇/);
   assert.equal(h.parentMessages.length, 2);
 });
+
+test('讀取第一份轉檔報告期間切換公告後停止讀取第二份', async () => {
+  const { context } = createHarness();
+  const requests = [];
+  const reports = ['a_轉檔結果.txt', 'b_轉檔結果.txt'].map(name => ({ name }));
+  context.loadArchiveAttachments = async () => ({ files: [], reports, folder: 'old' });
+  context.fetch = async (url, options) => {
+    if (url.endsWith('/read-file-base64')) {
+      requests.push(JSON.parse(options.body));
+      context.applyDraft({ title: '新公告' });
+      vm.runInContext("resolvedArchiveFolder = 'new'", context);
+    }
+    return { json: async () => ({ ok: false }) };
+  };
+  await vm.runInContext("archiveSourceMode = 'helper'; resolvedArchiveFolder = 'old'; followConversions(attachmentRun)", context);
+  assert.deepEqual(requests, [{ folder: 'old', filename: reports[0].name }]);
+});

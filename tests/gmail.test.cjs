@@ -653,7 +653,7 @@ test('僅有主旨時停用預覽自動附件並提示手動選檔', async () =>
   vm.runInContext("selectedNativeFolder = 'root'; selectedDirectoryHandle = {}", context);
   context.showIntegratedPreview = (_, draft) => draft;
   const gmail = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
-  vm.runInContext(gmail.slice(gmail.indexOf('async function listFiles'), gmail.indexOf('async function openGmail')), context);
+  vm.runInContext(gmail.slice(gmail.indexOf('function hasDraftArchiveSource'), gmail.indexOf('async function openGmail')), context);
   const origin = context.location.href.split('/document')[0];
   context.bindPreviewBridge({}, { contentWindow: source }, 'GMAIL', origin);
   for (const text of ['', '  \n\t']) {
@@ -665,6 +665,9 @@ test('僅有主旨時停用預覽自動附件並提示手動選檔', async () =>
       assert.equal(context.draft[key], '');
     }
     await context.scanAttachments();
+    const listing = await context.listFiles();
+    assert.equal(listing.folder, '');
+    assert.equal(listing.files.length, 0);
     assert.match(context.hint.textContent, /手動選擇/);
     for (const type of ['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS']) {
       await context.receive({ origin, source, data: { type: 'GMAIL_' + type, documentNo: '' } });
@@ -677,4 +680,32 @@ test('僅有主旨時停用預覽自動附件並提示手動選檔', async () =>
     const draft = context.buildAnnouncementDraft({ ...data, ...identity }, '');
     assert.ok(draft.archiveFolder && draft.browserFolder);
   }
+});
+
+test('轉檔等待期間切換空白草稿後舊掃描停止列檔', async () => {
+  const calls = [];
+  let wake;
+  const context = vm.createContext({
+    draft: { rootFolder: 'root', documentNo: '1' },
+    scanVersion: 0, composing: false, hint: {}, $: () => ({}),
+    TextDecoder, atob, GmailHelper: { isDefaultGmailAttachment: () => false },
+    setTimeout(fn, ms) { assert.equal(ms, 3000); wake = fn; },
+    helperRequest: name => calls.push(name),
+    requestParent: name => calls.push(name)
+  });
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  vm.runInContext(source.slice(source.indexOf('function hasDraftArchiveSource'), source.indexOf('async function openGmail')), context);
+  context.renderFiles = () => {};
+  context.readArchiveFile = async () => ({ base64: 'QQ==' });
+  context.listFiles = async () => {
+    calls.push('listFiles');
+    return { folder: 'old', files: [{ name: 'a_轉檔結果.txt' }] };
+  };
+  const pending = context.scanAttachments();
+  await new Promise(resolve => setImmediate(resolve));
+  context.draft = { documentNo: '', text: '' };
+  context.scanVersion++;
+  wake();
+  await pending;
+  assert.deepEqual(calls, ['listFiles']);
 });

@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 最後兩項修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：缺文號且無內文時停用自動歸檔列讀下載改為提示手動選檔、公告下載核對獨立 `requestId` 與切換取消；通過 8 檔 JS 語法、83/83 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
-- 關鍵檔案／環境：`src/background.js`、`src/content.js`、`src/gmail.js`、`src/announcement.js`、`tests/gmail.test.cjs`、`tests/announcement-background.test.cjs`
+- 目前階段：Phase 1 最後兩項非同步掃描防護修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：完成 `gmail.js` `hasDraftArchiveSource` 入口防護與 3 秒轉檔等待後重驗 `scanVersion`、以及 `announcement.js` `followConversions` 逐件重驗 `attachmentRun` 並傳入本輪資料夾；通過 8 檔 JS 語法、85/85 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
+- 關鍵檔案／環境：`src/gmail.js`、`src/announcement.js`、`tests/gmail.test.cjs`、`tests/announcement-background.test.cjs`
 - 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
 - 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）
