@@ -1155,3 +1155,57 @@ test('Gmail refuses writes on ambiguous account, failed verification or matching
   resolveVerify({ ok: true });
   assert.equal((await aborted).ok, false);
 });
+
+function announcementPreview(sendMessage) {
+  const dialogs = [];
+  const messages = [];
+  const frame = { contentWindow: { postMessage: message => messages.push(message) } };
+  const document = {
+    getElementById: id => dialogs.find(dialog => dialog.id === id),
+    documentElement: { append: dialog => dialogs.push(dialog) },
+    createElement: tag => ({
+      ...(tag === 'iframe' ? frame : {}),
+      append() {}, setAttribute() {}, addEventListener() {}, showModal() {},
+      querySelector: () => frame
+    })
+  };
+  const context = vm.createContext({
+    document, sendMessage, crypto: require('node:crypto'),
+    chrome: { runtime: { getURL: path => path } },
+    bindPreviewBridge() {}
+  });
+  const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
+  vm.runInContext(script.slice(script.indexOf('const previewDrafts ='), script.indexOf('async function browserArchiveFiles')), context);
+  return { open: context.showIntegratedAnnouncement, dialogs, messages };
+}
+
+test('公告開啟回傳 Promise，註冊失敗後下一次仍可開啟', async () => {
+  let attempts = 0;
+  const { open, dialogs } = announcementPreview(async () =>
+    ++attempts === 1 ? { ok: false, error: 'registration failed' } : { ok: true });
+  const first = open({});
+  assert.equal(typeof first.then, 'function');
+  const retry = open({});
+  await assert.rejects(first, /registration failed/);
+  await retry;
+  assert.equal(dialogs.length, 1);
+});
+
+test('首次並發開啟只建立一個公告視窗，同來源重開保留內容並更新 token', async () => {
+  const registrations = [];
+  const { open, dialogs, messages } = announcementPreview(async request => {
+    registrations.push(request);
+    return { ok: true };
+  });
+  const draft = { documentNo: '123', html: 'edited', rootFolder: 'root' };
+  await Promise.all([open(draft), open({ ...draft, html: 'new' })]);
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].id, 'tycg-announcement-dialog');
+  assert.equal(registrations.length, 2);
+  const [first, second] = registrations;
+  assert.equal(second.type, 'REGISTER_ANNOUNCEMENT_SESSION');
+  assert.equal(second.draft.html, 'edited');
+  assert.notEqual(second.sessionToken, first.sessionToken);
+  assert.equal(messages[0].type, 'ANNOUNCEMENT_REOPENED');
+  assert.equal(messages[0].sessionToken, second.sessionToken);
+});

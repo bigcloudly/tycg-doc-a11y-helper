@@ -860,8 +860,8 @@ function showAnnouncementHtml(fragment, sourceData = collectDocumentData()) {
         throw new Error('目前頁面公文已切換，請關閉後重新產生公告 HTML。');
       }
       const draft = buildAnnouncementDraft(snapshot, fragment);
+      await showIntegratedAnnouncement(draft, true);
       dialog.close();
-      showIntegratedAnnouncement(draft, true);
     } catch (error) { dialog.querySelector('[role=status]').textContent = translateStaleError(error.message); }
   });
   dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
@@ -910,8 +910,9 @@ function buildAnnouncementDraft(data, html) {
 }
 
 const previewDrafts = new WeakMap();
+const previewOpenQueues = new Map();
 function showIntegratedAnnouncement(draft, replaceExisting = false) {
-  showIntegratedPreview('announcement', draft, replaceExisting);
+  return showIntegratedPreview('announcement', draft, replaceExisting);
 }
 
 const gmailSessions = new WeakMap();
@@ -941,7 +942,14 @@ async function registerAnnouncementPreview(dialog, draft) {
   return sessionToken;
 }
 
-async function showIntegratedPreview(kind, draft, replaceExisting) {
+function showIntegratedPreview(kind, draft, replaceExisting) {
+  const previous = previewOpenQueues.get(kind) || Promise.resolve();
+  const current = previous.then(() => openIntegratedPreview(kind, draft, replaceExisting));
+  previewOpenQueues.set(kind, current.catch(() => {}));
+  return current;
+}
+
+async function openIntegratedPreview(kind, draft, replaceExisting) {
   const gmail = kind === 'gmail';
   const prefix = kind.toUpperCase();
   const origin = chrome.runtime.getURL('');
@@ -971,12 +979,10 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
       previewDrafts.set(existing, next);
       frame.contentWindow.postMessage({ type: replace ? 'GMAIL_DRAFT' : 'GMAIL_REOPENED', sessionToken }, origin);
     } else {
-      const sameSource = !replace && ['browserFolder', 'rootFolder', 'archiveFolder']
-        .every(key => draft[key] === previous[key]);
-      const sessionToken = sameSource ? gmailSessions.get(existing).sessionToken :
-        await registerAnnouncementPreview(existing, draft);
-      previewDrafts.set(existing, replace ? draft : { ...previous, rootFolder: draft.rootFolder,
-        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
+      const next = replace ? draft : { ...previous, rootFolder: draft.rootFolder,
+        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder };
+      const sessionToken = await registerAnnouncementPreview(existing, next);
+      previewDrafts.set(existing, next);
       frame.contentWindow.postMessage({ type: replace ? 'ANNOUNCEMENT_DRAFT' : 'ANNOUNCEMENT_REOPENED', sessionToken }, origin);
     }
     existing.showModal();
