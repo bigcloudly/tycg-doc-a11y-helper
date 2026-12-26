@@ -751,3 +751,30 @@ test('讀取第一份轉檔報告期間切換公告後停止讀取第二份', as
   await vm.runInContext("archiveSourceMode = 'helper'; resolvedArchiveFolder = 'old'; followConversions(attachmentRun)", context);
   assert.deepEqual(requests, [{ folder: 'old', filename: reports[0].name }]);
 });
+
+test('same draft reopening ignores a late folder response', async () => {
+  const h = folderHarness({ reports: {} });
+  await pause(30);
+  const requests = [];
+  h.context.fetch = (url, init) => new Promise(resolve => {
+    assert.match(url, /list-folder$/);
+    const { folder } = JSON.parse(init.body);
+    requests.push({
+      folder,
+      respond: files => resolve({ ok: true, json: async () => ({ folder, files }) })
+    });
+  });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => requests.length === 1);
+  const archiveFolder = testDraft.archiveFolder + '-new';
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder });
+  await until(() => requests.length === 2);
+  assert.deepEqual(requests.map(r => r.folder), [testDraft.archiveFolder, archiveFolder]);
+  requests[1].respond([{ name: 'new.pdf', ext: '.pdf', size: 10 }]);
+  await until(() => listed(h)['new.pdf']);
+  requests[0].respond([{ name: 'old.pdf', ext: '.pdf', size: 20 }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(vm.runInContext('resolvedArchiveFolder', h.context), archiveFolder);
+  assert.equal(vm.runInContext('archiveSourceMode', h.context), 'helper');
+  assert.deepEqual(listed(h), { 'new.pdf': true });
+});

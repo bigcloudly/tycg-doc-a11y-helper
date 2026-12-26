@@ -595,12 +595,13 @@ function isDefaultPublicAttachment(file) {
   if (/_舊版\d|本文原檔|無障礙\.html$|轉檔報告/i.test(name)) return false;
   return ['.pdf', '.odt', '.ods', '.odp'].includes(ext);
 }
-async function loadArchiveAttachments() {
+async function loadArchiveAttachments(run = attachmentRun) {
   const box = $('archive-files');
   if (!box) return { files: [], reports: [] };
   const current = currentDraftMeta;
   let rawFiles = [];
-  archiveSourceMode = 'helper';
+  let sourceMode = 'helper';
+  let folder = '';
   if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo))) {
     try {
       const res = await fetch(`${HELPER_URL}/list-folder`, {
@@ -614,24 +615,28 @@ async function loadArchiveAttachments() {
           folderTail: String(currentDraftMeta.archiveFolder || '').split('\\').pop().replace(/^\d{7}-/, '')
         })
       });
+      if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
       if (res.ok) {
         const data = await res.json();
-        if (current !== currentDraftMeta) return { files: [], reports: [] };
-        resolvedArchiveFolder = data.folder || '';
+        if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
+        folder = data.folder || '';
         rawFiles = Array.isArray(data.files) ? data.files : [];
       }
     } catch {}
   }
+  if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
   if (!rawFiles.length && window.parent !== window) {
     const browserData = await requestParentBrowserFiles('ANNOUNCEMENT_LIST_BROWSER_FILES');
-    if (current !== currentDraftMeta) return { files: [], reports: [] };
+    if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
     if (browserData?.files?.length) {
-      archiveSourceMode = 'browser';
+      sourceMode = 'browser';
       rawFiles = browserData.files;
     }
   }
   const reports = rawFiles.filter(f => /_轉檔結果\.txt$/i.test(f.name));
   const files = rawFiles.filter(f => !/\.html?$/i.test(f.name) && !/轉檔報告|_轉檔結果\.txt$/i.test(f.name));
+  archiveSourceMode = sourceMode;
+  resolvedArchiveFolder = folder;
   rememberAttachmentChoices(files);
   box.querySelectorAll('label').forEach(el => el.remove());
   box.hidden = !files.length;
@@ -648,7 +653,7 @@ async function loadArchiveAttachments() {
   setAttachmentsHint(files.length
     ? `已偵測到本次公文資料夾共 ${files.length} 個附件（已自動預選可公開的 PDF／ODF 檔案，可自由調整勾選）。`
     : '目前尚未偵測到本次公文的已下載附件（可按「重新掃描公文附件」再試一次，或直接從下方手動選擇檔案）。');
-  return { files, reports, folder: archiveSourceMode === 'helper' ? resolvedArchiveFolder : '' };
+  return { files, reports, folder: sourceMode === 'helper' ? folder : '' };
 }
 // name -> { checked, size, ext } for the files on screen, so a rescan keeps the user's ticks.
 let attachmentChoices = new Map();
@@ -697,7 +702,7 @@ async function followConversions(run) {
   let last = '', steady = 0;
   const deadline = Date.now() + 6 * 60 * 1000;
   while (run === attachmentRun) {
-    const { files, reports, folder } = await loadArchiveAttachments();
+    const { files, reports, folder } = await loadArchiveAttachments(run);
     if (run !== attachmentRun) return;
     if (archiveSourceMode !== 'helper' || !reports.length) break;
     for (const report of reports) {
@@ -731,7 +736,7 @@ async function prepareAttachments() {
     setAttachmentsHint('請由下方手動選擇電腦檔案。');
     return;
   }
-  const { files } = await loadArchiveAttachments();
+  const { files } = await loadArchiveAttachments(run);
   if (run !== attachmentRun) return;
   const own = files.filter(f => f.name !== currentDraftMeta.mergedFilename && !/_(?:批核|公假)\.pdf$/i.test(f.name));
   const hasOriginal = own.some(f => /本文原檔/.test(f.name));
