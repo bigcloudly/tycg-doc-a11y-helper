@@ -129,7 +129,7 @@ function createHarness(options = {}) {
     ['status', 'output'], ['connection-status', 'output'],
     ['login', 'button'], ['open', 'button'], ['inspect', 'button'], ['prepare', 'button'], ['fill', 'button'], ['publish', 'button'],
     ['remember-choices', 'input'], ['save-preset', 'button'], ['presets-list', 'div'],
-    ['reload-attachments', 'button'], ['attachments-hint', 'p'], ['archive-files', 'fieldset'], ['manual-files', 'input'], ['manual-files-list', 'div'],
+    ['ocr-insert', 'button'], ['ocr-file-input', 'input'], ['reload-attachments', 'button'], ['attachments-hint', 'p'], ['archive-files', 'fieldset'], ['manual-files', 'input'], ['manual-files-list', 'div'],
     ['post-publish-actions', 'div'], ['sync-update', 'button'], ['post-publish-file', 'button'], ['post-publish-link', 'a'], ['preview-box', 'div']
   ]) {
     elements.set(id, createElement(tag, id));
@@ -410,6 +410,7 @@ test('remembers last choices, supports presets, uploads archive attachments, and
     storage: {
       announcementSite: SITE,
       announcementEntry: ENTRY,
+      archiveRootFolder: 'D:\\範例資料夾\\公文存檔',
       announcementRemember: true,
       announcementLastChoices: { 'https://school.example.org': { tags: ['94'], groups: [] } }
     },
@@ -519,7 +520,7 @@ function folderHarness(state) {
   return createHarness({
     embedded: true,
     fastTimers: true,
-    storage: { announcementSite: SITE, announcementEntry: ENTRY },
+    storage: { archiveRootFolder: 'D:\\公文', announcementSite: SITE, announcementEntry: ENTRY },
     permissionGranted: true,
     async fetchHandler(url, init) {
       const reply = data => ({ ok: true, status: 200, url, async json() { return data; } });
@@ -736,10 +737,12 @@ test('切換無文號公告後舊下載回覆不可解除新等待', async () =>
 });
 
 test('讀取第一份轉檔報告期間切換公告後停止讀取第二份', async () => {
-  const { context } = createHarness();
+  const { context } = createHarness({ storage: { archiveRootFolder: testDraft.rootFolder } });
+  context.applyDraft({ rootFolder: testDraft.rootFolder, archiveFolder: testDraft.archiveFolder });
+  context.folder = testDraft.archiveFolder;
   const requests = [];
   const reports = ['a_轉檔結果.txt', 'b_轉檔結果.txt'].map(name => ({ name }));
-  context.loadArchiveAttachments = async () => ({ files: [], reports, folder: 'old' });
+  context.loadArchiveAttachments = async () => ({ files: [], reports, folder: testDraft.archiveFolder });
   context.fetch = async (url, options) => {
     if (url.endsWith('/read-file-base64')) {
       requests.push(JSON.parse(options.body));
@@ -748,8 +751,8 @@ test('讀取第一份轉檔報告期間切換公告後停止讀取第二份', as
     }
     return { json: async () => ({ ok: false }) };
   };
-  await vm.runInContext("archiveSourceMode = 'helper'; resolvedArchiveFolder = 'old'; followConversions(attachmentRun)", context);
-  assert.deepEqual(requests, [{ folder: 'old', filename: reports[0].name }]);
+  await vm.runInContext("archiveSourceMode = 'helper'; resolvedArchiveFolder = folder; followConversions(attachmentRun)", context);
+  assert.deepEqual(requests, [{ folder: testDraft.archiveFolder, filename: reports[0].name }]);
 });
 
 test('same draft reopening ignores a late folder response', async () => {
@@ -777,4 +780,73 @@ test('same draft reopening ignores a late folder response', async () => {
   assert.equal(vm.runInContext('resolvedArchiveFolder', h.context), archiveFolder);
   assert.equal(vm.runInContext('archiveSourceMode', h.context), 'helper');
   assert.deepEqual(listed(h), { 'new.pdf': true });
+});
+
+test('reopening during the first attachment read cancels publication', async () => {
+  const h = folderHarness({ files: [{ name: 'a.pdf' }, { name: 'b.pdf' }], reports: {} });
+  await pause(30);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => h.elements.get('archive-files').querySelectorAll('label').length);
+  for (const label of h.elements.get('archive-files').querySelectorAll('label')) {
+    label.children[0].checked = true;
+  }
+  const calls = [];
+  const original = h.context.fetch;
+  h.context.fetch = async (url, init) => {
+    calls.push(url);
+    if (url.endsWith('/read-file-base64')) {
+      sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder: testDraft.archiveFolder + '-new' });
+    }
+    return original(url, init);
+  };
+  await h.elements.get('publish').click();
+  assert.equal(calls.filter(url => url.endsWith('/read-file-base64')).length, 1);
+  assert.equal(calls.some(url => url.startsWith('https://school.example.org')), false);
+  assert.match(h.elements.get('status').textContent, /\u91cd\u65b0\u78ba\u8a8d\u5f8c\u518d\u767c\u4f48/);
+});
+
+for (const manual of [false, true]) {
+  test('stale OCR cannot edit a new draft, manual=' + manual, async () => {
+    const h = folderHarness({ files: [{ name: 'a.png' }], reports: {} });
+    await pause(30);
+    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+    await until(() => h.elements.get('archive-files').querySelectorAll('label').length);
+    for (const label of h.elements.get('archive-files').querySelectorAll('label')) {
+      label.children[0].checked = true;
+    }
+    let finish;
+    h.context.fileToBase64 = async () => 'YWJj';
+    h.context.fetch = () => new Promise(resolve => { finish = resolve; });
+    const input = h.elements.get('ocr-file-input');
+    input.files = [{ name: 'a.png' }];
+    const pending = manual ? input.dispatch('change') : h.elements.get('ocr-insert').click();
+    await until(() => finish);
+    h.context.applyDraft({ title: '\u65b0\u516c\u544a', html: '<p>\u65b0\u5167\u5bb9</p>' });
+    const preview = h.elements.get('preview-box');
+    const body = h.elements.get('body');
+    const before = [preview.innerHTML, body.value];
+    finish({ json: async () => ({ ok: true, text: '\u820a\u6587\u5b57' }) });
+    await pending;
+    assert.deepEqual([preview.innerHTML, body.value], before);
+  });
+}
+
+test('missing or mismatched approval blocks local list, read and OCR', async () => {
+  for (const archiveRootFolder of ['', 'E:\\\u516c\u6587', testDraft.rootFolder]) {
+    const h = createHarness({ storage: { archiveRootFolder } });
+    await pause(30);
+    const draft = { ...testDraft, archiveFolder: 'D:\\\u516c\u6587\\..\\\u5916\u90e8' };
+    h.context.applyDraft(draft);
+    const calls = [];
+    h.context.fetch = url => { calls.push(url); throw new Error('unexpected fetch'); };
+    await pause(30);
+    await h.context.loadArchiveAttachments();
+    const box = h.elements.get('archive-files');
+    box.hidden = false;
+    box.querySelectorAll = () => [{ value: 'a.png' }];
+    vm.runInContext('resolvedArchiveFolder = currentDraftMeta.archiveFolder', h.context);
+    await assert.rejects(h.context.collectSelectedAttachments(), /\u672a\u7d93\u6838\u51c6/);
+    await h.elements.get('ocr-insert').click();
+    assert.deepEqual(calls, []);
+  }
 });

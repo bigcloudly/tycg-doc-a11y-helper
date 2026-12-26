@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 公告重開競態修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：`loadArchiveAttachments(run)` 改以區域變數保存來源與資料夾並於每次 `await` 後核對 `run === attachmentRun`，補齊同草稿重開逆序抵達回歸測試；通過 8 檔 JS 語法、86/86 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
-- 關鍵檔案／環境：`src/announcement.js`、`tests/announcement-background.test.cjs`
+- 目前階段：Phase 1 公告模組安全與競態修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：固定公告附件與發佈快照、切換公文丟棄過期 OCR、移除 DOM 路徑備援並於列檔／讀檔／OCR 前核對 `archiveRootFolder` 與檔名；通過 8 檔 JS 語法、90/90 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
+- 關鍵檔案／環境：`src/content.js`、`src/announcement.js`、`tests/announcement-background.test.cjs`
 - 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
 - 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）

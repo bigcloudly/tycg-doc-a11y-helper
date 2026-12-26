@@ -881,7 +881,7 @@ function showAnnouncementHtml(fragment, sourceData = collectDocumentData()) {
 
 function buildAnnouncementDraft(data, html) {
   const identified = hasVerifiableDocumentIdentity(data);
-  const rootFolder = (identified ? selectedNativeFolder || document.getElementById('tycg-a11y-path')?.value || '' : '').trim().replace(/[\\\/]+$/, '');
+  const rootFolder = (identified ? selectedNativeFolder || '' : '').trim().replace(/[\\\/]+$/, '');
   const expectedArchiveName = identified ? buildArchiveFolderName(data) : '';
   const archiveFolder = rootFolder ? `${rootFolder}\\${expectedArchiveName}` : '';
   return {

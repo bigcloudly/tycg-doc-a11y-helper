@@ -595,6 +595,43 @@ function isDefaultPublicAttachment(file) {
   if (/_舊版\d|本文原檔|無障礙\.html$|轉檔報告/i.test(name)) return false;
   return ['.pdf', '.odt', '.ods', '.odp'].includes(ext);
 }
+function validFilename(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 255 &&
+    !/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]|[. ]$|\.\./.test(name) &&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(name);
+}
+
+function normalizeFolder(path) {
+  if (typeof path !== 'string') return null;
+  const value = path.replace(/\//g, '\\');
+  const drive = /^[a-z]:\\/i.test(value);
+  if (!drive && !value.startsWith('\\\\')) return null;
+  const normalized = value.replace(/\\+$/, '');
+  const parts = normalized.slice(drive ? 3 : 2).split('\\');
+  if (drive && normalized.length === 2) return normalized.toLowerCase();
+  if ((!drive && parts.length < 2) || !parts.every(validFilename)) return null;
+  return normalized.toLowerCase();
+}
+
+function directChild(root, folder) {
+  const path = normalizeFolder(folder);
+  return path && path.startsWith(root + '\\') && !path.slice(root.length + 1).includes('\\');
+}
+
+async function approvedRoot(folder, unchanged) {
+  const { archiveRootFolder } = await chrome.storage.local.get({ archiveRootFolder: '' });
+  if (!unchanged()) return null;
+  const root = normalizeFolder(archiveRootFolder);
+  if (!root || root !== normalizeFolder(currentDraftMeta.rootFolder)) return null;
+  if (currentDraftMeta.archiveFolder && !directChild(root, currentDraftMeta.archiveFolder)) return null;
+  return folder === undefined || directChild(root, folder) ? root : null;
+}
+
+function snapshotMatches(draft, run, source, folder) {
+  return () => draft === currentDraftMeta && run === attachmentRun &&
+    source === archiveSourceMode && folder === resolvedArchiveFolder;
+}
+
 async function loadArchiveAttachments(run = attachmentRun) {
   const box = $('archive-files');
   if (!box) return { files: [], reports: [] };
@@ -604,6 +641,8 @@ async function loadArchiveAttachments(run = attachmentRun) {
   let folder = '';
   if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo))) {
     try {
+      const root = await approvedRoot(undefined, () => current === currentDraftMeta && run === attachmentRun);
+      if (!root) throw new Error('公文資料夾未經核准。');
       const res = await fetch(`${HELPER_URL}/list-folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -619,7 +658,8 @@ async function loadArchiveAttachments(run = attachmentRun) {
       if (res.ok) {
         const data = await res.json();
         if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
-        folder = data.folder || '';
+        if (!directChild(root, data.folder)) throw new Error('公文資料夾未經核准。');
+        folder = data.folder;
         rawFiles = Array.isArray(data.files) ? data.files : [];
       }
     } catch {}
@@ -633,6 +673,7 @@ async function loadArchiveAttachments(run = attachmentRun) {
       rawFiles = browserData.files;
     }
   }
+  rawFiles = rawFiles.filter(file => validFilename(file?.name));
   const reports = rawFiles.filter(f => /_轉檔結果\.txt$/i.test(f.name));
   const files = rawFiles.filter(f => !/\.html?$/i.test(f.name) && !/轉檔報告|_轉檔結果\.txt$/i.test(f.name));
   archiveSourceMode = sourceMode;
@@ -683,8 +724,10 @@ let attachmentsBusy = '';
 let attachmentsBusyAcknowledged = '';
 let attachmentRun = 0;
 async function isConversionFinished(report, folder) {
-  if (!folder) return false;
+  if (!folder || !validFilename(report.name)) return false;
+  const unchanged = snapshotMatches(currentDraftMeta, attachmentRun, archiveSourceMode, resolvedArchiveFolder);
   try {
+    if (folder !== resolvedArchiveFolder || !await approvedRoot(folder, unchanged) || !unchanged()) return false;
     const res = await fetch(`${HELPER_URL}/read-file-base64`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -794,27 +837,44 @@ function clearManualFiles() {
   updateSummary();
 }
 async function collectSelectedAttachments() {
+  const snapDraft = currentDraftMeta;
+  const snapRun = attachmentRun;
+  const snapSource = archiveSourceMode;
+  const snapFolder = resolvedArchiveFolder;
+  const unchanged = snapshotMatches(snapDraft, snapRun, snapSource, snapFolder);
+  const check = () => {
+    if (!unchanged()) throw new Error('附件清單或公文已變更，請重新確認後再發佈。');
+  };
   const files = [];
   const archiveBox = $('archive-files');
   const checkedNames = archiveBox && !archiveBox.hidden
     ? [...archiveBox.querySelectorAll('input:checked')].map(el => el.value)
     : [];
   for (const filename of checkedNames) {
-    if (archiveSourceMode === 'browser') {
+    check();
+    if (!validFilename(filename)) throw new Error('附件檔名無效。');
+    if (snapSource === 'browser') {
       const data = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename });
+      check();
       if (!data?.ok || !data.buffer) throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
-      files.push({ name: data.name || filename, blob: new Blob([data.buffer], { type: data.mime || 'application/octet-stream' }) });
+      files.push({ name: filename, blob: new Blob([data.buffer], { type: data.mime || 'application/octet-stream' }) });
       continue;
     }
-    if (!resolvedArchiveFolder) break;
+    if (!await approvedRoot(snapFolder, unchanged)) {
+      check();
+      throw new Error('公文資料夾未經核准。');
+    }
+    check();
     const res = await fetch(`${HELPER_URL}/read-file-base64`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: resolvedArchiveFolder, filename })
+      body: JSON.stringify({ folder: snapFolder, filename })
     });
+    check();
     const data = await res.json();
+    check();
     if (!data?.ok || !data.base64) throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
-    files.push({ name: data.name || filename, blob: base64ToBlob(data.base64, data.name || filename) });
+    files.push({ name: filename, blob: base64ToBlob(data.base64, filename) });
   }
   const manualInput = $('manual-files');
   if (manualInput?.files?.length) {
@@ -905,7 +965,7 @@ function buildDirectPublishFormData(parsed, payload, attachments = []) {
   }
   return fd;
 }
-async function publishDirectly(entry, payload, attachments = []) {
+async function publishDirectly(entry, payload, attachments = [], unchanged = () => true) {
   report(attachments.length
     ? `正在背景送出公告與 ${attachments.length} 個附件至學校網站（不切換分頁）…`
     : '正在背景送出公告至學校網站（不切換分頁）…');
@@ -914,6 +974,7 @@ async function publishDirectly(entry, payload, attachments = []) {
   const rawAction = parsed.form.getAttribute?.('action') || '';
   const actionUrl = new URL(rawAction || finalUrl, finalUrl);
   if (actionUrl.origin !== entry.origin) throw new Error('表單送出網址不在指定學校網域內，已停止送出。');
+  if (!unchanged()) throw new Error('附件清單或公文已變更，請重新確認後再發佈。');
   const postRes = await fetch(actionUrl.href, { method: 'POST', credentials: 'include', body: fd, redirect: 'follow' });
   if (!postRes.ok) throw new Error(`發佈失敗（HTTP ${postRes.status}），請改用「填入公告並開啟學校頁面確認」。`);
   const resultUrl = postRes.url || actionUrl.href;
@@ -1150,7 +1211,11 @@ async function runBrowserTesseractOcr(imageBlob, filename) {
   const lines = cleanOcrLines(res?.data?.text || '');
   return { ok: true, language: 'Tesseract.js 離線繁中', lines, text: lines.join('\n') };
 }
-async function runLocalOcrRequest(payload, fallbackBlob = null) {
+async function runLocalOcrRequest(payload, fallbackBlob, unchanged) {
+  if (!validFilename(payload.filename)) throw new Error('圖片檔名無效。');
+  if (!fallbackBlob && (!payload.folder || !await approvedRoot(payload.folder, unchanged) || !unchanged())) {
+    throw new Error('公文資料夾未經核准。');
+  }
   let helperErr = '';
   try {
     const res = await fetch(`${HELPER_URL}/ocr-file`, {
@@ -1169,6 +1234,7 @@ async function runLocalOcrRequest(payload, fallbackBlob = null) {
   }
   if (payload?.folder && payload?.filename) {
     try {
+      if (!await approvedRoot(payload.folder, unchanged) || !unchanged()) return;
       const readRes = await fetch(`${HELPER_URL}/read-file-base64`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1197,38 +1263,44 @@ function appendOcrTextToEditor(filename, text) {
     prepareHtml();
   }
 }
+async function insertOcr(filename, file) {
+  const ocrDraft = currentDraftMeta;
+  const ocrRun = attachmentRun;
+  const ocrSource = archiveSourceMode;
+  const ocrFolder = resolvedArchiveFolder;
+  const unchanged = snapshotMatches(ocrDraft, ocrRun, ocrSource, ocrFolder);
+  try {
+    if (!validFilename(filename)) throw new Error('圖片檔名無效。');
+    report(`正在使用本機 OCR 辨識「${filename}」…`);
+    if (!file && ocrSource === 'browser') {
+      const data = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename });
+      if (!unchanged()) return;
+      if (!data?.ok || !data.buffer) throw new Error(`無法讀取圖片「${filename}」。`);
+      file = new Blob([data.buffer], { type: data.mime || 'image/jpeg' });
+    }
+    const payload = { filename, maxPages: 2 };
+    if (file) {
+      payload.base64 = await fileToBase64(file);
+      if (!unchanged()) return;
+    } else {
+      payload.folder = ocrFolder;
+    }
+    const result = await runLocalOcrRequest(payload, file, unchanged);
+    if (!unchanged()) return;
+    appendOcrTextToEditor(filename, result.text);
+    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
+  } catch (error) {
+    if (unchanged()) report(error.message);
+  }
+}
 if ($('ocr-insert')) handle('ocr-insert', async () => {
   const archiveBox = $('archive-files');
   const checkedImages = archiveBox && !archiveBox.hidden
     ? [...archiveBox.querySelectorAll('input:checked')].map(el => el.value).filter(n => /\.(?:jpe?g|png|bmp|gif|webp)$/i.test(n))
     : [];
   const manualImages = [...($('manual-files')?.files || [])].filter(f => /\.(?:jpe?g|png|bmp|gif|webp|pdf)$/i.test(f.name));
-  if (checkedImages.length) {
-    report(`正在使用 Windows 本機 OCR 辨識「${checkedImages[0]}」…`);
-    let payload;
-    let fallbackBlob = null;
-    if (archiveSourceMode === 'browser') {
-      const fileData = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename: checkedImages[0] });
-      if (!fileData?.ok || !fileData.buffer) throw new Error(`無法讀取圖片「${checkedImages[0]}」。`);
-      fallbackBlob = new Blob([fileData.buffer], { type: fileData.mime || 'image/jpeg' });
-      const base64 = await fileToBase64(fallbackBlob);
-      payload = { filename: checkedImages[0], base64, maxPages: 2 };
-    } else {
-      payload = { folder: resolvedArchiveFolder, filename: checkedImages[0], maxPages: 2 };
-    }
-    const result = await runLocalOcrRequest(payload, fallbackBlob);
-    appendOcrTextToEditor(checkedImages[0], result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-    return;
-  }
-  if (manualImages.length) {
-    report(`正在使用本機 OCR 辨識「${manualImages[0].name}」…`);
-    const base64 = await fileToBase64(manualImages[0]);
-    const result = await runLocalOcrRequest({ filename: manualImages[0].name, base64, maxPages: 2 }, manualImages[0]);
-    appendOcrTextToEditor(manualImages[0].name, result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-    return;
-  }
+  if (checkedImages.length) return insertOcr(checkedImages[0]);
+  if (manualImages.length) return insertOcr(manualImages[0].name, manualImages[0]);
   if ($('ocr-file-input')) {
     $('ocr-file-input').value = '';
     $('ocr-file-input').click();
@@ -1236,16 +1308,7 @@ if ($('ocr-insert')) handle('ocr-insert', async () => {
 });
 if ($('ocr-file-input')) $('ocr-file-input').addEventListener('change', async () => {
   const file = $('ocr-file-input').files?.[0];
-  if (!file) return;
-  try {
-    report(`正在使用本機 OCR 辨識「${file.name}」…`);
-    const base64 = await fileToBase64(file);
-    const result = await runLocalOcrRequest({ filename: file.name, base64, maxPages: 2 }, file);
-    appendOcrTextToEditor(file.name, result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-  } catch (error) {
-    report(error.message);
-  }
+  if (file) await insertOcr(file.name, file);
 });
 let previewTimer = null;
 if ($('body')) $('body').addEventListener('input', () => {
@@ -1280,12 +1343,17 @@ if ($('publish')) handle('publish',async()=>{
   }
   checkAttachmentsReady();
   const publishedDraft = currentDraftMeta;
+  const publishedRun = attachmentRun;
+  const publishedSource = archiveSourceMode;
+  const publishedFolder = resolvedArchiveFolder;
+  const unchanged = snapshotMatches(publishedDraft, publishedRun, publishedSource, publishedFolder);
   const attachments = await collectSelectedAttachments();
-  if (publishedDraft !== currentDraftMeta) return;
-  const result = await publishDirectly(entry, {title, html:data.html, tags:selected('tags'), groups:selected('groups')}, attachments);
+  if (!unchanged()) return;
+  const result = await publishDirectly(entry, {title, html:data.html, tags:selected('tags'), groups:selected('groups')}, attachments, unchanged);
+  if (!unchanged()) return;
   await persistLastChoice();
   const editUrl = result.editUrl || deriveEditUrl(entry, result.url);
-  if (publishedDraft !== currentDraftMeta) return;
+  if (!unchanged()) return;
   lastPublished = { documentNo: publishedDraft.documentNo, url: result.url, editUrl, site: url.href, title };
   clearManualFiles();
   const postBox = $('post-publish-actions');
