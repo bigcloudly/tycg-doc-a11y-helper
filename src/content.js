@@ -1175,7 +1175,7 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
           snapshot = browserReadSnapshots.get(readId);
           if (snapshot && snapshot.source !== source) {
             releaseSnapshot(readId);
-            throw new Error('???????????????');
+            throw new Error('附件來源已變更，請重新掃描。');
           }
           if (!snapshot || snapshot.name !== filename || snapshot.expectedSubFolder !== expectedSubFolder ||
               offset >= snapshot.size) {
