@@ -126,7 +126,7 @@ test('本機助手回應須匹配公文目錄、檔名、大小與編碼', () =>
 });
 
 test('固定 Gmail 網址及帳號索引驗證', () => {
-  assert.equal(helper.buildGmailComposeUrl(2), 'https://mail.google.com/mail/u/0/#inbox?compose=new');
+  assert.equal(helper.buildGmailComposeUrl(2), 'https://mail.google.com/mail/u/2/#inbox?compose=new');
   assert.equal(helper.validateAccountIndex(0), true);
   assert.equal(helper.validateAccountIndex('12'), true);
   for (const index of [-1, 1.5, '../1', '', null, [1]]) assert.equal(helper.validateAccountIndex(index), false);
@@ -195,7 +195,7 @@ test('只複用預設帳號，切換帳號後拒絕繼續帶入', async () => {
   tabs.query = async () => [account];
   assert.equal((await context.openGmail()).newTab, true);
   tabs.get = async () => account;
-  await assert.rejects(context.checkGmailTab(preferred.id), /預設帳號/);
+  await assert.rejects(context.checkGmailTab(preferred.id), /目標帳號/);
 });
 
 test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀檔前停止', async () => {
@@ -203,13 +203,15 @@ test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀�
   for (const manual of [true, false]) {
     const file = { name: manual ? '合併.pdf' : '範例_批核.pdf', size: 1 };
     const elements = {
+      'account-index': { value: '1' }, 'auto-send': { checked: true }, 'post-send-actions': {},
       rescan: {}, compose: {}, status: {}, title: { value: '範例' },
       'manual-files': { files: manual ? [file] : [] }
     };
     const warnings = [];
     const context = vm.createContext({
       $: id => elements[id], status: elements.status, GmailHelper: { ...helper, sanitizeHtml: text => text },
-      expectedAccount: '', sessionToken: crypto.randomUUID(), sessionRead: 1, appliedRead: 1, currentDraftVersion: 1,
+      maxAttachmentMb: 25, abortCompose() {}, resetPostSend() {}, lastComposeId: undefined,
+      expectedAccount: '@example.com', sessionToken: crypto.randomUUID(), sessionRead: 1, appliedRead: 1, currentDraftVersion: 1,
       sessionExpiresAt: Date.now() + 60000, sessionOrigin: 'https://edms.tycg.gov.tw',
       chrome: { storage: { session: { get: async key => ({ [key]: {
         draft: context.draft, expiresAt: context.sessionExpiresAt, origin: context.sessionOrigin
@@ -229,6 +231,21 @@ test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀�
     assert.ok(warnings[0].includes(file.name));
     assert.match(elements.status.textContent, /已取消/);
     assert.equal(elements.compose.disabled, false);
+    context.window.confirm = () => true;
+    context.crypto = crypto;
+    context.gmailOrigin = 'https://mail.google.com/*';
+    context.openGmail = async () => ({ tabId: 1 });
+    context.checkGmailTab = async () => {};
+    context.readArchiveFile = context.encodeFile = async file => file;
+    context.chrome.permissions = { request: async () => true };
+    context.chrome.scripting = { executeScript: async () => {} };
+    context.chrome.tabs = { sendMessage: async (_, message) => {
+      assert.equal(message.payload.sendMode, 'draft');
+      assert.equal(message.payload.accountIndex, '1');
+      return { ok: true, sent: false };
+    } };
+    await elements.compose.onclick();
+    assert.match(elements.status.textContent, /已改為停留撰寫視窗/);
   }
 });
 
@@ -291,12 +308,14 @@ test('Monica HTML with no document number allows filing and browser files until 
   assert.deepEqual(replies[0].files, data.attachmentNames);
   assert.equal(replies[1].ok, true);
   assert.equal(filings, 1);
+  assert.equal((await context.bridge('POST_FILE')).ok, true);
+  assert.equal(filings, 2);
 
   data.text = 'different';
   await operate();
   assert.match(replies[2].error, /\u516c\u6587\u5df2\u8b8a\u66f4/);
   assert.match(replies[3].error, /\u516c\u6587\u5df2\u8b8a\u66f4/);
-  assert.equal(filings, 1);
+  assert.equal(filings, 2);
   data.text = draft.sourceText;
   context.selectedDirectoryHandle = {};
   const first = context.buildAnnouncementDraft(data, '');
@@ -408,7 +427,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+  for (const scenario of ['auto-send', 'auto-missing', 'auto-drive', 'manual-send', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
@@ -597,8 +616,77 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       if (scenario === 'removed' && attached.length) attached.length = 0;
       return { ok: true };
     } } };
-    const action = compose({ expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
+    const auto = scenario.startsWith('auto-');
+    const manual = scenario.startsWith('manual-');
+    const reports = [];
+    let notice = '';
+    let poll;
+    let clicks = 0;
+    const listeners = new Map();
+    const eventsTarget = {
+      addEventListener: (name, fn) => listeners.set(name, fn),
+      removeEventListener: name => listeners.delete(name)
+    };
+    const button = {
+      getAttribute: () => 'Send (Ctrl+Enter)', closest: () => null, getClientRects: () => [1],
+      contains: target => target === button,
+      click() {
+        clicks++;
+        box.isConnected = false;
+        notice = scenario === 'auto-drive' ? 'Google Drive Share with' : 'Message sent';
+      }
+    };
+    if (auto || manual) {
+      const query = box.querySelectorAll.bind(box);
+      box.querySelectorAll = selector => selector.includes('[role="button"][data-tooltip]') ?
+        (scenario === 'auto-missing' ? [] : [button]) : query(selector);
+      Object.assign(box, eventsTarget, { getClientRects: () => [1] });
+      const pageQuery = page.querySelectorAll;
+      Object.assign(page, eventsTarget, {
+        querySelectorAll: selector => selector.startsWith('[role="alert"]') && notice ?
+          [{ innerText: notice, getClientRects: () => [1], getAttribute: () => 'alert' }] : pageQuery(selector)
+      });
+      const verify = chrome.runtime.sendMessage;
+      chrome.runtime.sendMessage = message => {
+        if (message.type === 'GMAIL_SENT_CONFIRMED') reports.push(message);
+        return verify(message);
+      };
+      t.mock.method(globalThis, 'setInterval', fn => {
+        poll = fn;
+        return 0;
+      });
+    }
+    const action = compose({ sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
+      draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
+    if (auto || manual) {
+      if (scenario === 'auto-missing') {
+        await assert.rejects(action, /傳送按鈕/);
+        assert.equal(clicks, 0);
+      } else {
+        if (manual) {
+          assert.deepEqual(await action, { sent: false });
+          if (scenario !== 'manual-close') listeners.get('click')({ target: button });
+          box.isConnected = false;
+          notice = scenario === 'manual-save' ? 'Draft saved' :
+            scenario === 'manual-discard' ? 'Draft discarded' : '郵件已傳送';
+        } else {
+          while (!poll) await new Promise(resolve => setImmediate(resolve));
+          assert.equal(clicks, 1);
+        }
+        poll();
+        if (scenario === 'manual-undo') notice = 'Sending undone';
+        for (let i = 0; i < 160; i++) poll();
+        if (scenario === 'auto-drive') await assert.rejects(action, /Drive/);
+        if (scenario === 'auto-send') assert.deepEqual(await action, { sent: true });
+        await Promise.resolve();
+        assert.equal(reports.length, scenario === 'manual-send' ? 1 : 0, scenario);
+        assert.equal(listeners.size, 0);
+      }
+      globalThis.setInterval.mock.restore();
+      clock.mock.restore();
+      continue;
+    }
     if (scenario.startsWith('from-')) {
       await assert.rejects(action, /登入帳號/);
       clock.mock.restore();
@@ -821,9 +909,10 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   const result = await context.bridgeGmailParent(request, preview);
   assert.equal(helper.validateHelperReadResponse(result, 'sample.pdf').base64, 'YWJj');
   await assert.rejects(register({ draft, sessionToken }, { ...sender, frameId: 1 }));
+  const forwarded = [];
   const verify = vm.runInContext(script.slice(script.indexOf('chrome.runtime.onMessage.addListener'),
     script.indexOf("  if (message?.type === 'REGISTER_GMAIL_DRAFT')")) + '});', vm.createContext({
-      chrome: { ...context.chrome, runtime: { id: 'extension', onMessage: { addListener: fn => fn } } },
+      chrome: { ...context.chrome, runtime: { id: 'extension', sendMessage: async message => forwarded.push(message), onMessage: { addListener: fn => fn } } },
       GmailHelper: helper
     }));
   const gmail = 'https://mail.google.com/mail/u/0/';
@@ -831,6 +920,19 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
     { type: 'VERIFY_GMAIL_COMPOSE', sessionToken, expectedVersion, expectedAccount: '' },
     { id: 'extension', url, tab: { id: 2, url } }, resolve));
   assert.equal((await check(1)).ok, true);
+  const second = gmail.replace('/0/', '/1/');
+  const relay = (fields, id = 'extension') => new Promise(resolve => verify({
+    type: 'GMAIL_SENT_CONFIRMED', sessionToken, expectedVersion: 1, accountIndex: '1', composeId: 'sample', ...fields
+  }, { id, url: second, tab: { id: 2, url: second } }, resolve));
+  assert.equal((await relay({}, 'other')).ok, false);
+  assert.equal((await relay({ accountIndex: 0 })).ok, false);
+  assert.equal((await relay({ expectedVersion: 2 })).ok, false);
+  assert.equal((await relay({})).ok, true);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].draftVersion, 1);
+  const settings = { type: 'VERIFY_GMAIL_COMPOSE', expectedAccount: '', maxBytes: helper.maxBytesForMb(10) };
+  assert.equal((await relay(settings)).ok, false);
+  assert.equal((await relay({ ...settings, maxBytes: helper.maxBytes })).ok, true);
   const getSettings = context.chrome.storage.local.get;
   context.chrome.storage.local.get = async () => ({ gmailExpectedAccount: 'EXAMPLE.COM' });
   assert.match((await check(1)).error, /預期寄件帳號設定已變更/);
@@ -994,7 +1096,7 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
     const elements = { rescan: {}, compose: {}, title: { value: draft.title }, 'manual-files': { files: [] } };
     const sent = [];
     const context = vm.createContext({
-      crypto, expectedAccount: '', parent, sessionToken, draft, currentDraftVersion: 0, sessionRead: 0, appliedRead: 0,
+      crypto, maxAttachmentMb: 25, expectedAccount: '', parent, sessionToken, draft, currentDraftVersion: 0, sessionRead: 0, appliedRead: 0,
       composing: false, queuedDraft: undefined, queuedReopen: undefined, scanning: false, scanError: '',
       status: {}, gmailOrigin: 'https://mail.google.com/*', archive: { files: [] },
       window: { addEventListener: (_, listener) => { context.receive = listener; } },
@@ -1005,6 +1107,7 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
       tidyTitle: title => title, setBody() {}, updateSummary() {}, scanAttachments() {}, loadRecipients: async () => {},
       openGmail: async () => ({ tabId: 1 }), checkGmailTab: async () => {},
       chrome: {
+        runtime: { id: 'extension', onMessage: { addListener: fn => { context.notify = fn; } } },
         storage: { session: { get: async key => ({ [key]: session }) } },
         permissions: { request: async () => {
           if (scenario === 'draft' || scenario === 'reopen') {
@@ -1047,6 +1150,17 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
       continue;
     }
     assert.equal(sent.length, scenario === 'valid' ? 1 : 0, scenario);
+    if (scenario === 'valid') {
+      const confirmation = { type: 'GMAIL_SENT_CONFIRMED', sessionToken,
+        draftVersion: 1, composeId: sent[0].payload.composeId };
+      for (const fields of [{ draftVersion: 2 }, { composeId: 'old' }, { sessionToken: 'old' }]) {
+        context.notify({ ...confirmation, ...fields }, { id: 'extension' });
+      }
+      context.notify(confirmation, { id: 'other' });
+      assert.equal(elements['post-send-actions'].hidden, true);
+      context.notify(confirmation, { id: 'extension' });
+      assert.equal(elements['post-send-actions'].hidden, false);
+    }
     assert.match(context.status.textContent, scenario === 'valid' ? /已帶入/ : /逾期|已更新/, scenario);
     if (scenario === 'draft' || scenario === 'reopen') assert.equal(context.draft, session.draft);
     assert.equal(elements.compose.disabled, false);
@@ -1061,9 +1175,9 @@ test('Gmail runtime bridge ignores forged window replies and pins the archive fo
   const archive = { files: [file], folder: '', sourceKey: 'browser:old', browserSubFolder: '1150101-test' };
   const parent = { postMessage: () => assert.fail('postMessage') };
   const context = vm.createContext({
-    $: () => ({}), draft, sessionToken, archive, parent, GmailHelper: helper, composing: true,
+    maxAttachmentMb: 25, $: () => ({}), draft, sessionToken, archive, parent, GmailHelper: helper, composing: true,
     setTimeout, clearTimeout, window: { addEventListener: (_, fn) => context.receive = fn },
-    chrome: { runtime: { sendMessage: async message => {
+    chrome: { runtime: { onMessage: { addListener() {} }, sendMessage: async message => {
       assert.equal(message.type, 'GMAIL_PARENT_BRIDGE');
       assert.equal(message.action, 'READ_BROWSER_FILE');
       assert.equal(message.sessionToken, sessionToken);
@@ -1233,4 +1347,30 @@ test('Gmail 工作階段失效後移除舊視窗並以新 token 重建', async (
   assert.equal(requests[2].draft.html, draft.html);
   await open();
   assert.equal(requests[3].sessionToken, 'token-3');
+});
+
+test('Gmail Phase 2 normalization, account URLs and attachment gates', () => {
+  assert.equal(helper.normalizeAccountIndex(' '), '0');
+  assert.equal(helper.normalizeAccountIndex('099'), '99');
+  for (const value of [-1, 100, '1.5', '1e1', [1]]) assert.throws(() => helper.normalizeAccountIndex(value));
+  assert.equal(helper.normalizeSendMode(), 'draft');
+  assert.equal(helper.normalizeSendMode('auto'), 'auto');
+  assert.throws(() => helper.normalizeSendMode('send'));
+  assert.equal(helper.normalizeMaxAttachmentMb(''), 25);
+  assert.equal(helper.normalizeMaxAttachmentMb(50), 50);
+  for (const value of [0, 51, '1.5', '-1']) assert.throws(() => helper.normalizeMaxAttachmentMb(value));
+  assert.equal(helper.estimateMimeBytes(4), 8);
+  const url = 'https://mail.google.com/mail/u/1/';
+  assert.equal(helper.buildGmailComposeUrl(1), url + '#inbox?compose=new');
+  for (const suffix of ['', '?authuser=1', '#inbox?u=1']) assert.ok(helper.isGmailTabForAccount(url + suffix, 1));
+  for (const suffix of ['?authuser=0', '#inbox?u=0', '?email=', '?user=', '?account=', '#inbox?delegated=1']) {
+    assert.equal(helper.isGmailTabForAccount(url + suffix, 1), false);
+  }
+  const limit = helper.maxBytesForMb(1);
+  assert.throws(() => helper.checkSendSize([], limit, 'auto', ''), /預期寄件帳號/);
+  assert.throws(() => helper.checkSendSize([{ size: limit }], limit, 'auto', '@example.com'), /MIME/);
+  helper.checkSendSize([{ size: limit }], limit, 'draft', '');
+  for (const mode of ['draft', 'auto']) {
+    assert.throws(() => helper.checkSendSize([{ size: limit + 1 }], limit, mode, '@example.com'), /1 MB/);
+  }
 });

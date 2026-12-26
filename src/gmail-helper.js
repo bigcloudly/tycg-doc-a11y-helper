@@ -83,12 +83,12 @@ var GmailHelper = (() => {
       /_(?:批核|公假)\.pdf$/i.test(name));
   }
 
-  function checkTotalAttachmentBytes(files) {
+  function checkTotalAttachmentBytes(files, limit = maxBytes) {
     let total = 0;
     for (const file of files) {
       if (!Number.isSafeInteger(file?.size) || file.size < 0) throw new Error('附件大小格式錯誤。');
       total += file.size;
-      if (total > maxBytes) throw new Error('附件合計不可超過 25 MB。');
+      if (total > limit) throw new Error('附件合計不可超過 ' + limit / 1024 ** 2 + ' MB。');
     }
     return total;
   }
@@ -165,10 +165,10 @@ var GmailHelper = (() => {
     return { folder, files: data.files };
   }
 
-  function validateHelperReadResponse(data, expectedFilename) {
+  function validateHelperReadResponse(data, expectedFilename, limit = maxBytes) {
     const encoded = data?.base64;
     if (data?.ok !== true || data.name !== checkFilename(expectedFilename) ||
-        !Number.isSafeInteger(data.size) || data.size < 0 || data.size > maxBytes ||
+        !Number.isSafeInteger(data.size) || data.size < 0 || data.size > limit ||
         typeof encoded !== 'string' || encoded.length !== Math.ceil(data.size / 3) * 4 ||
         /[^A-Za-z0-9+/=]/.test(encoded)) throw new Error('本機助手檔案回應格式錯誤。');
     try {
@@ -182,7 +182,46 @@ var GmailHelper = (() => {
     return ['number', 'string'].includes(typeof index) && /^\d+$/.test(String(index)) && Number.isSafeInteger(Number(index));
   }
 
-  function defaultGmailUrl(url, path) {
+  function normalizeNumber(raw, fallback, min, max) {
+    if (raw != null && !['string', 'number'].includes(typeof raw)) throw new Error('整數格式錯誤。');
+    const value = String(raw ?? '').trim() || String(fallback);
+    if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) {
+      throw new Error('\u8acb\u8f38\u5165 ' + min + '\u2013' + max + ' \u7684\u6574\u6578\u3002');
+    }
+    return Number(value);
+  }
+
+  function normalizeAccountIndex(raw) {
+    return String(normalizeNumber(raw, 0, 0, 99));
+  }
+
+  function normalizeMaxAttachmentMb(raw) {
+    return normalizeNumber(raw, 25, 1, 50);
+  }
+
+  function normalizeSendMode(raw) {
+    if (raw != null && typeof raw !== 'string') throw new Error('Gmail 寄送模式錯誤。');
+    const mode = String(raw ?? '').trim() || 'draft';
+    if (!['draft', 'auto'].includes(mode)) throw new Error('Gmail \u5bc4\u9001\u6a21\u5f0f\u932f\u8aa4\u3002');
+    return mode;
+  }
+
+  function maxBytesForMb(mb) {
+    return normalizeMaxAttachmentMb(mb) * 1024 ** 2;
+  }
+
+  function estimateMimeBytes(rawBytes) {
+    return Math.ceil(rawBytes / 3) * 4;
+  }
+
+  function checkSendSize(files, limit, mode, rule) {
+    const total = checkTotalAttachmentBytes(files, limit);
+    if (mode !== 'auto') return;
+    if (!rule) throw new Error('\u8acb\u5148\u81f3\u8a2d\u5b9a\u9801\u586b\u5beb\u9810\u671f\u5bc4\u4ef6\u5e33\u865f\uff0f\u7db2\u57df\u6216\u53d6\u6d88\u52fe\u9078\u81ea\u52d5\u5bc4\u51fa\u3002');
+    if (estimateMimeBytes(total) > limit) throw new Error('MIME \u4f30\u7b97\u8d85\u9650\uff0c\u8acb\u6539\u7528\u505c\u7559\u64b0\u5beb\u8996\u7a97\u6216\u7cbe\u7c21\u9644\u4ef6\u3002');
+  }
+
+  function defaultGmailUrl(url, path, index = '0') {
     if (typeof url !== 'string') return false;
     try {
       const parsed = new URL(url);
@@ -193,7 +232,7 @@ var GmailHelper = (() => {
         for (const [key, value] of params) {
           const name = key.toLowerCase();
           if (['email', 'user', 'account', 'delegated'].includes(name) ||
-              (['authuser', 'u'].includes(name) && value !== '0')) return false;
+              (['authuser', 'u'].includes(name) && value !== index)) return false;
         }
       }
       return true;
@@ -202,19 +241,27 @@ var GmailHelper = (() => {
     }
   }
 
+  function isGmailTabForAccount(url, accountIndex = 0) {
+    try {
+      const index = normalizeAccountIndex(accountIndex);
+      return defaultGmailUrl(url, '/mail/u/' + index + '/', index);
+    } catch {
+      return false;
+    }
+  }
+
   function isDefaultGmailTab(url) {
-    return defaultGmailUrl(url, '/mail/u/0/');
+    return isGmailTabForAccount(url, 0);
   }
 
   function isDefaultInboxAlias(url) {
     return defaultGmailUrl(url, '/mail/');
   }
 
-  function buildGmailComposeUrl() {
-    return 'https://mail.google.com/mail/u/0/#inbox?compose=new';
+  function buildGmailComposeUrl(accountIndex = 0) {
+    return 'https://mail.google.com/mail/u/' + normalizeAccountIndex(accountIndex) + '/#inbox?compose=new';
   }
 
-  // Parse into an inert template and rebuild only supported formatting and safe links.
   function sanitizeHtml(html) {
     const template = document.createElement('template');
     template.innerHTML = html;
@@ -240,6 +287,7 @@ var GmailHelper = (() => {
   return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
     isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
     checkFilename, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
-    validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
+    normalizeAccountIndex, normalizeSendMode, normalizeMaxAttachmentMb, maxBytesForMb, estimateMimeBytes,
+    isGmailTabForAccount, checkSendSize, validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = GmailHelper;

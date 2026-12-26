@@ -576,8 +576,8 @@ while ($listener.IsListening) {
           continue
         }
         $info = Get-Item -LiteralPath $target
-        if ($info.Length -gt 26214400) {
-          Send-Json $context @{ ok = $false; error = "File exceeds 25MB limit" }
+        if ($info.Length -gt 52428800) {
+          Send-Json $context @{ ok = $false; error = "File exceeds 50MB limit" }
           continue
         }
         $bytes = [System.IO.File]::ReadAllBytes($target)

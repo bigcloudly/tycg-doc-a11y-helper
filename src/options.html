@@ -66,7 +66,19 @@
       <label>預期寄件帳號／網域（選填）
         <input id="gmail-expected-account" placeholder="user@example.edu.tw 或 @example.edu.tw" autocomplete="off">
       </label>
-      <button type="submit">儲存帳號設定</button>
+      <label>帳號索引 0–99（對應 /mail/u/&lt;index&gt;/）
+        <input id="gmail-account-index" inputmode="numeric" value="0">
+      </label>
+      <label>寄送模式
+        <select id="gmail-send-mode">
+          <option value="draft">停留在 Gmail 撰寫視窗（預設）</option>
+          <option value="auto">直接自動寄出</option>
+        </select>
+      </label>
+      <label>附件上限 1–50 MB（個人 Gmail 參考上限 25 MB，學校 Workspace 請依管理員設定調整）
+        <input id="gmail-max-mb" inputmode="numeric" value="25">
+      </label>
+      <button type="submit">儲存 Gmail 設定</button>
     </form>
     <form id="gmail-recipients">
       <h2>Gmail 常用收件名單管理</h2>

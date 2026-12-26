@@ -1088,7 +1088,7 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
     const { action, documentNo, payload } = message;
     if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
-        !(action === 'POST_FILE' && !gmail)) return;
+        action !== 'POST_FILE') return;
     const reply = (_, result) => sendResponse(result);
     handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder)
       .catch(error => sendResponse({ ok: false, error: error.message }));
@@ -1104,15 +1104,15 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
           ? current.sourceText === data.text
           : current.html === buildAccessibleFragment(data)));
     };
-    if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
+    if (type === prefix + '_POST_FILE') {
       const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
       if (!matches(collectDocumentData())) {
         changed();
         return reply(null, { ok: false });
       }
-      dialog.close();
-      setStatus('校網公告已發佈，正在接續一鍵簽辦…');
       const expectedDraft = previewDrafts.get(dialog);
+      dialog.close();
+      setStatus(gmail ? 'Gmail 已寄出，正在接續一鍵簽辦…' : '校網公告已發佈，正在接續一鍵簽辦…');
       download.then(() => previewDrafts.get(dialog) === expectedDraft && matches(collectDocumentData()) ? runOneClickFiling() : changed());
       reply(null, { ok: true });
       return;
@@ -1149,7 +1149,7 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         checkSource();
         if (reading) {
           const bytes = new Uint8Array(result.buffer);
-          if (gmail && bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
+          if (gmail && bytes.length > 50 * 1024 * 1024) throw new Error('單一附件不可超過 50 MB。');
           let binary = '';
           for (let offset = 0; offset < bytes.length; offset += 32768) {
             binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
