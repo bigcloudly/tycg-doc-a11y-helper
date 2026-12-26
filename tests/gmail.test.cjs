@@ -434,7 +434,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['auto-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
@@ -589,7 +589,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     wrapper.parentElement = box;
     const subject = { ...field(), isConnected: true, closest: () => box, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
-    const subjects = [previous];
+    const subjects = /^(auto|manual)-/.test(scenario) && scenario !== 'auto-initial-other' ? [] : [previous];
     const page = {
       title: scenario === 'from-only' ? '' : 'alice-bob@example.com - Gmail',
       createElement: template,
@@ -627,7 +627,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const auto = scenario.startsWith('auto-');
     const manual = scenario.startsWith('manual-');
     const reports = [];
-    let undoVisible = ['auto-send', 'manual-send', 'manual-click-undo', 'manual-timeout'].includes(scenario);
+    let undoVisible = ['auto-send', 'auto-late-undo', 'manual-send', 'manual-click-undo', 'manual-timeout'].includes(scenario);
     const undo = { innerText: '復原', getAttribute: () => null, getClientRects: () => [1] };
     let notice = '';
     let poll;
@@ -662,6 +662,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         return verify(message);
       };
       t.mock.method(globalThis, 'setInterval', fn => {
+        if (scenario === 'auto-initial-other') subjects.shift();
         poll = fn;
         return 0;
       });
@@ -677,7 +678,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
     if (auto || manual) {
-      if (scenario === 'auto-other') {
+      if (scenario === 'auto-other' || scenario === 'auto-initial-other') {
         await assert.rejects(action, /偵測到其他撰寫視窗/);
         assert.equal(clicks, 0);
         assert.equal(reports.length, 0);
@@ -687,6 +688,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       } else {
         if (manual) {
           assert.deepEqual(await action, { sent: false });
+          if (scenario === 'manual-before-send') {
+            subjects.push({ ...subject });
+            poll();
+            subjects.pop();
+          }
           if (scenario !== 'manual-close') listeners.get('click')({ target: button });
           if (scenario.endsWith('-click')) {
             const label = scenario === 'manual-close-click' ? '儲存並關閉' : '捨棄草稿';
@@ -712,6 +718,15 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           if (scenario === 'manual-click-undo') listeners.get('click')({ target: { closest: () => undo } });
           if (scenario !== 'manual-timeout') undoVisible = false;
           else for (let i = 0; i < 400; i++) poll();
+        }
+        if (scenario === 'auto-late-undo') {
+          poll();
+          poll();
+          await Promise.resolve();
+          assert.equal(reports.length, 0);
+          notice = 'Sending undone';
+          poll();
+          await assert.rejects(action, /\u64a4\u92b7/);
         }
         if (scenario === 'manual-undo') notice = 'Sending undone';
         for (let i = 0; i < 160; i++) poll();

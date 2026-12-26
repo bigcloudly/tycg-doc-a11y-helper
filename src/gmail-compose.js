@@ -434,7 +434,8 @@
     const button = auto ? sendButton(box) : null;
     if (auto && !button) throw new Error('無法確認唯一可用的傳送按鈕，請手動確認。');
     if (auto || payload.composeId) {
-      return watchSend(page, box, operation, payload, accountIndex, button, subject);
+      const hadOtherCompose = [...previous].some(field => field !== subject);
+      return watchSend(page, box, operation, payload, accountIndex, button, subject, hadOtherCompose);
     }
     return { sent: false };
   }
@@ -456,7 +457,7 @@
     return matches.length === 1 ? matches[0] : null;
   }
 
-  function watchSend(page, box, operation, payload, accountIndex, button, subject) {
+  function watchSend(page, box, operation, payload, accountIndex, button, subject, hadOtherCompose) {
     const selector = '[role="alert"], [role="status"], [aria-live], [role="alertdialog"], [role="dialog"]';
     const sent = /^(?:郵件已傳送|Message sent)(?:[。.!\s]|$)/i;
     const failure = /撤銷傳送|Sending undone|已捨棄草稿|Draft discarded|傳送失敗|寄送失敗|請輸入有效的收件人|invalid recipient|valid recipient|failed to send|could not send|message not sent|error|錯誤|Google Drive|雲端硬碟|分享權限|共用權限|share with|access permission/i;
@@ -473,7 +474,7 @@
     let deadline = Date.now() + 6 * 60 * 60 * 1000;
     let started = false;
     let confirmedAt;
-    let undoSeen = false;
+    let undoGoneAt;
     let disconnected = false;
     let timer;
     let finished = false;
@@ -516,12 +517,14 @@
         const closed = !box.isConnected;
         if (disconnected && !closed) return operation.cancel();
         disconnected = closed;
+        hadOtherCompose ||= [...page.querySelectorAll(subjectSelector)].some(field =>
+          field !== subject && field.getClientRects?.().length);
         if (!started) {
           if (closed) operation.cancel();
           return;
         }
-        if ([...page.querySelectorAll(subjectSelector)].some(field =>
-            field !== subject && field.getClientRects?.().length)) {
+        if (hadOtherCompose) {
+          if (!button) return operation.cancel();
           return finish(new Error('偵測到其他撰寫視窗，無法確認寄送結果，請於 Gmail 手動確認'));
         }
         const current = notices();
@@ -541,10 +544,11 @@
         const undoLink = page.querySelector?.('#link_undo');
         if ((undoLink && visible(undoLink)) || current.some(node =>
             [...(node.querySelectorAll?.(undoSelector) ?? [])].some(control => visible(control) && isUndo(control)))) {
-          undoSeen = true;
+          undoGoneAt = undefined;
           return;
         }
-        if (undoSeen || Date.now() - confirmedAt >= 1500) finish();
+        undoGoneAt ??= Date.now();
+        if (Date.now() - undoGoneAt >= 1500) finish();
       }
       page.addEventListener('click', undo, true);
       timer = setInterval(poll, 100);
@@ -560,6 +564,7 @@
         }
       } else {
         box.addEventListener('keydown', keydown, true);
+        poll();
       }
     });
     const confirmation = result.then(async () => {
