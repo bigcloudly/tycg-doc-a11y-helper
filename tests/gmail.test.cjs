@@ -166,6 +166,53 @@ test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀�
   }
 });
 
+test('Monica HTML with no document number allows filing and browser files until source text changes', async () => {
+  const origin = 'chrome-extension://example';
+  const data = { documentNo: '', text: 'original', attachmentNames: ['sample.pdf'], subject: '範例' };
+  const dialog = { close() {} };
+  const listeners = [];
+  const replies = [];
+  const source = { postMessage: message => replies.push(message) };
+  let filings = 0;
+  const context = vm.createContext({
+    window: { addEventListener: (_, fn) => listeners.push(fn) },
+    previewDrafts: new Map(),
+    selectedNativeFolder: '', selectedDirectoryHandle: null,
+    document: { getElementById: () => null },
+    buildArchiveFolderName: () => 'sample', buildLeavePdfFilename: () => 'merged.pdf',
+    buildAccessibleFragment: page => '<p>' + page.text + '</p>',
+    collectDocumentData: () => data, setStatus() {}, runOneClickFiling: () => filings++,
+    browserArchiveFiles: async (_, filename) => filename ? { ok: true } : { files: data.attachmentNames }
+  });
+  const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
+  vm.runInContext(script.slice(script.indexOf('function buildAnnouncementDraft'), script.indexOf('const previewDrafts =')) +
+    script.slice(script.indexOf('function bindPreviewBridge'), script.indexOf('async function openMonicaChat')), context);
+  const draft = context.buildAnnouncementDraft(data, '<strong>edited</strong>');
+  assert.equal(draft.sourceText, data.text);
+  context.previewDrafts.set(dialog, draft);
+  for (const prefix of ['ANNOUNCEMENT', 'GMAIL']) {
+    context.bindPreviewBridge(dialog, { contentWindow: source }, prefix, origin + '/');
+  }
+  const send = (type, documentNo = '', sender = origin) =>
+    listeners[type.startsWith('GMAIL') ? 1 : 0]({ source, origin: sender, data: { type, documentNo, filename: '附件.pdf' } });
+
+  const operate = async () => {
+    await send('ANNOUNCEMENT_LIST_BROWSER_FILES');
+    await send('ANNOUNCEMENT_READ_BROWSER_FILE');
+    await send('ANNOUNCEMENT_POST_FILE');
+  };
+  await operate();
+  assert.deepEqual(replies[0].files, data.attachmentNames);
+  assert.equal(replies[1].ok, true);
+  assert.equal(filings, 1);
+
+  data.text = 'different';
+  await operate();
+  assert.match(replies[2].error, /\u516c\u6587\u5df2\u8b8a\u66f4/);
+  assert.match(replies[3].error, /\u516c\u6587\u5df2\u8b8a\u66f4/);
+  assert.equal(filings, 1);
+});
+
 test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後列檔', async () => {
   const origin = 'chrome-extension://example';
   const data = { documentNo: '115001', subject: '範例' };

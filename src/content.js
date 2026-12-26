@@ -867,6 +867,7 @@ function buildAnnouncementDraft(data, html) {
   return {
     title: data.subject || '',
     html,
+    sourceText: typeof data?.text === 'string' ? data.text : '',
     documentNo: data.documentNo || '',
     mergedFilename: buildLeavePdfFilename(data),
     hasAttachments: data.attachmentNames.length > 0,
@@ -911,7 +912,9 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
   if (existing) {
     const previous = previewDrafts.get(existing);
     const different = previous.documentNo !== draft.documentNo || previous.title !== draft.title ||
-      (!draft.documentNo && previous.html !== draft.html);
+      (!draft.documentNo && (previous.sourceText || draft.sourceText
+        ? previous.sourceText !== draft.sourceText
+        : previous.html !== draft.html));
     let replace = false;
     if (different) {
       const target = gmail ? '寄送' : '公告';
@@ -922,7 +925,7 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
     }
     const frame = existing.querySelector('iframe');
     if (gmail) {
-      const next = replace ? draft : { ...draft, html: previous.html };
+      const next = replace ? draft : { ...draft, html: previous.html, sourceText: previous.sourceText };
       const { sessionToken, draftVersion } = gmailSessions.get(existing);
       const session = await registerGmailPreview(next, sessionToken, !replace, replace ? undefined : draftVersion);
       if (session.draftVersion < gmailSessions.get(existing).draftVersion) return;
@@ -1011,7 +1014,9 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
       const current = previewDrafts.get(dialog);
       return typeof documentNo === 'string' && current.documentNo === documentNo &&
         data.documentNo === documentNo && current.title === data.subject &&
-        (documentNo || current.html === buildAccessibleFragment(data));
+        (documentNo || (current.sourceText
+          ? current.sourceText === data.text
+          : current.html === buildAccessibleFragment(data)));
     };
     if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
       const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
