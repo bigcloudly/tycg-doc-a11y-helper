@@ -336,7 +336,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   class SimulatedEvent {
     constructor(type, options) { Object.assign(this, options, { type }); }
   }
-  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location'];
+  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location', 'chrome'];
   const originals = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   t.after(() => {
     globals.forEach((key, index) => {
@@ -354,13 +354,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+  for (const scenario of ['move-cc', 'move-bcc', 'href', 'signature', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
-    const link = { href: 'https://example.com/' };
+    const link = {
+      href: scenario === 'query' ? 'https://example.com/?q=drive.google.com' : 'https://example.com/',
+      getAttribute() { return this.href; }
+    };
     const useInput = scenario !== 'drop';
-    const signature = { textContent: driveText ? 'Google Drive link' : '簽名' };
+    const signature = { innerHTML: '簽名', textContent: driveText ? 'Google Drive link' : '簽名' };
     const attached = [];
     let ticks = 0;
     let checks = 0;
@@ -375,6 +378,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const recipient = { ...field(), isConnected: true, closest: () => row, getAttribute: () => 'To', matches: () => true };
     const cc = { ...recipient, getAttribute: () => 'Cc' };
     const bcc = { ...recipient, getAttribute: () => '密件副本' };
+    const unnamed = { ...field(), getAttribute: () => null };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
         if (scenario === 'account') location.href = 'https://mail.google.com/mail/u/1/';
@@ -392,10 +396,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const body = field();
     body.links = [link];
     body.cloneNode = () => ({
+      innerHTML: scenario === 'rewrite' ? body.textContent : body.textContent && '<a href="' + link.href + '">' + body.textContent + '</a>',
       textContent: scenario === 'body' ? '舊內容' : body.textContent || '', querySelectorAll: () => [], querySelector: () => null
     });
-    body.querySelectorAll = selector => selector.includes('drive.google.com') ?
-      body.links.filter(node => node.href.includes('drive.google.com')) : [];
+    body.querySelectorAll = selector => selector === 'a[href]' ? body.links :
+      selector === '.gmail_signature' ? [signature] : [];
     body.contains = node => node === link;
     body.querySelector = () => signature;
     body.prepend = content => { body.textContent = driveText ? 'Google Drive link' : content.textContent; };
@@ -444,15 +449,22 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       querySelectorAll(selector) {
         if (selector.includes('[email]')) return ['cc', 'bcc'].includes(scenario) && checks ?
           [...chips, { closest: () => null, getAttribute: () => 'extra@example.com' }] : chips;
-        if (selector.includes('drive.google.com') && body.contains(link) && link.href.includes('drive.google.com')) return [link];
-        if (scenario === 'drive' && attached.length && selector.includes('drive.google.com')) return [{}];
+        if (selector === 'input, textarea') return [recipient, cc, bcc, subject, unnamed];
+        if (selector === 'a[href]') {
+          if (scenario === 'drive' && attached.length) {
+            return [link, { getAttribute: () => 'https://DRIVE.GOOGLE.COM/file/1' }];
+          }
+          return [link];
+        }
         if (selector.includes('peoplekit')) return [cc, bcc, recipient];
         if (selector.includes('移除附件')) return !attached.length || ['timeout', 'no-button'].includes(scenario) ? [] : [remove];
         if (selector.includes('data-filename') && !['missing', 'timeout'].includes(scenario) && attached.length) {
           checks++;
-          if (scenario === 'rewrite') link.href = 'https://drive.google.com/file/1';
+          if (scenario === 'move-cc') chips[0].parentElement = cc;
+          if (scenario === 'move-bcc') chips[0].parentElement = bcc;
           if (scenario === 'subject-change') subject.value = '手動修改';
           if (scenario === 'body-change') body.textContent = '';
+          if (scenario === 'unnamed') unnamed.value = 'pending';
           if (scenario === 'residue') bcc.value = 'pending';
           if (scenario === 'upload-window') subjects.push({ ...subject });
           return [filename];
@@ -468,16 +480,38 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       createElement: template,
       querySelectorAll: selector => {
         if (selector.includes('subjectbox')) return subjects;
+        if (selector.includes('alertdialog') && scenario === 'query') {
+          return [
+            { innerText: 'Google Drive link', querySelector: key => key.includes('subjectbox') },
+            { innerText: 'Google Drive', querySelector: () => null }
+          ];
+        }
         if (selector.includes('alertdialog') && scenario === 'share' && attached.length) {
-          return [{ innerText: 'Anyone with the link' }];
+          return [{ innerText: 'Anyone with the link', querySelector: () => null }];
         }
         return [];
       },
       querySelector: selector => selector === '[gh="cm"]' ? { click: () => subjects.push(subject, ...(scenario === 'multiple' ? [{ ...subject }] : [])) } : null
     };
-    const action = compose({ title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
-      attachments: [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
-    if (['cc', 'bcc', 'subject-change', 'body-change', 'residue'].includes(scenario)) {
+    globalThis.chrome = { runtime: { async sendMessage() {
+      if (body.textContent && !attached.length) {
+        if (scenario === 'empty-fail') return { ok: false, error: '驗證失敗' };
+        if (scenario === 'href') link.href = 'https://example.org/';
+        if (scenario === 'rewrite') link.href = 'https://DRIVE.GOOGLE.COM/file/1';
+        if (scenario === 'signature') signature.innerHTML = '<img>';
+      }
+      if (scenario === 'removed' && attached.length) attached.length = 0;
+      return { ok: true };
+    } } };
+    const action = compose({ sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
+      attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
+    if (scenario === 'empty-fail') {
+      await assert.rejects(action, /驗證失敗/);
+      assert.equal(body.textContent, '內文');
+      clock.mock.restore();
+      continue;
+    }
+    if (['move-cc', 'move-bcc', 'href', 'signature', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed'].includes(scenario)) {
       await assert.rejects(action, /草稿內容已變更/);
       clock.mock.restore();
       continue;
@@ -500,8 +534,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       assert.equal(subject.value, '');
     } else if (scenario === 'upload-window') {
       await assert.rejects(action, /視窗已變更/);
-    } else if (['adjacent', 'split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
-      await assert.rejects(action, /無法確認 Gmail 是否已掛載所有附件/);
+    } else if (['removed', 'adjacent', 'split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
+      await assert.rejects(action, /無法確認 Gmail 是否已掛載所有附件/, scenario);
     } else {
       await action;
     }
@@ -920,6 +954,11 @@ test('Gmail refuses writes on ambiguous account, failed verification or matching
     page.title = title;
     assert.equal((await start()).ok, false);
   }
+  page.title = '主旨 - expected@example.edu.tw - Gmail - other@example.org - Gmail';
+  const wrongAccount = await send({ type: 'GMAIL_COMPOSE', payload: {
+    ...payload, expectedAccount: 'expected@example.edu.tw'
+  } });
+  assert.equal(wrongAccount.ok, false);
   page.title = '主旨 user@example.org - Gmail';
   page.querySelectorAll = selector => selector.includes('a[aria-label') ? [{ getAttribute: () => 'user@example.org' }] : [];
   assert.equal((await start()).ok, false);

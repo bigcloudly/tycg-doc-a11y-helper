@@ -1,7 +1,9 @@
 (() => {
   const helper = typeof module !== 'undefined' && module.exports ? require('./gmail-helper.js') : GmailHelper;
   const subjectSelector = 'input[name="subjectbox"]';
-  const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"]';
+  const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"], ' +
+    'input[aria-label*="Bcc" i], input[aria-label*="密件副本"], textarea[aria-label*="Bcc" i], textarea[aria-label*="密件副本"], ' +
+    'textarea[aria-label*="Cc" i], textarea[aria-label*="副本"], textarea[aria-label*="To" i], textarea[aria-label*="收件者"]';
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
@@ -44,7 +46,18 @@
     return fields.find(({ input }) => input.matches('input[peoplekit-id]')) || fields[0];
   }
 
-  function toAddresses(row) {
+  function rejectCopyChip(chip, box) {
+    for (let node = chip; node; node = node.parentElement) {
+      if (['data-recipient-type', 'name', 'aria-label'].some(key =>
+        /\bbcc\b|\bcc\b|副本/i.test(node.getAttribute(key) || ''))) {
+        throw new Error('Gmail 草稿內容已變更，請確認副本及密件副本收件人。');
+      }
+      if (node === box) break;
+    }
+  }
+
+  function toAddresses(row, box) {
+    for (const chip of row.querySelectorAll(chipSelector)) rejectCopyChip(chip, box);
     return [...row.querySelectorAll(chipSelector)].map(chip =>
       ['email', 'data-email', 'data-hovercard-id'].map(key => chip.getAttribute(key)?.toLowerCase())
         .find(helper.validateEmail)).filter(Boolean);
@@ -74,7 +87,7 @@
         if (helper.validateEmail(email)) addresses.add(email.toLowerCase());
       }
     };
-    const account = page.title?.match(/(?:^|[-–—]\s*)([^\s<>()，,:;"]+@[a-z0-9.-]+)\s*[-–—]\s*Gmail\b/i);
+    const account = page.title?.match(/(?:^|[-–—]\s*)([^\s<>()，,:;"]+@[a-z0-9.-]+)\s*[-–—]\s*Gmail\s*$/i);
     if (account) collect(account[1]);
     const selector = '[aria-label*="Google Account" i], [aria-label*="Google 帳戶"], [data-ogsr-up]';
     for (const node of page.querySelectorAll(selector)) {
@@ -91,11 +104,20 @@
     }
   }
 
-  const driveSelector = 'a[href*="drive.google.com"]';
+  function driveLinksIn(root) {
+    return [...root.querySelectorAll('a[href]')].filter(link => {
+      try {
+        const hostname = new URL(link.getAttribute('href') || link.href, location.href).hostname.toLowerCase();
+        return hostname === 'drive.google.com' || hostname.endsWith('.drive.google.com');
+      } catch {
+        return false;
+      }
+    });
+  }
 
   function driveLinks(body) {
     const counts = new Map();
-    for (const link of body.querySelectorAll(driveSelector)) {
+    for (const link of driveLinksIn(body)) {
       const href = link.href;
       counts.set(href, (counts.get(href) ?? 0) + 1);
     }
@@ -103,16 +125,17 @@
   }
 
   function checkDrive(page, box, body, originalLinks) {
-    const warning = /Google 雲端硬碟|Google Drive|drive\.google\.com|需要存取權|共用檔案|Share with|Anyone with the link|exceeds the 25 MB|超過 25 MB/i;
-    const prompt = /透過 Google 雲端硬碟傳送|改用 Google 雲端硬碟|Google 雲端硬碟連結|Google Drive link|sent via Google Drive|send via Google Drive|需要存取權|共用檔案|Share with|Anyone with the link|exceeds the 25 MB|超過 25 MB/i;
+    const prompt = /Google 雲端硬碟連結|Google Drive link|send (?:it )?via Google Drive|sent via Google Drive|需要存取權|共用檔案|Share with|Anyone with the link|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
     const dialogs = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const copy = box.cloneNode(true);
     for (const node of copy.querySelectorAll([bodySelector, subjectSelector, '.gmail_signature', fileSelector].join(', '))) {
       node.remove();
     }
-    if ([...dialogs].some(dialog => dialog !== box && warning.test(dialog.innerText || dialog.textContent)) ||
+    if ([...dialogs].some(dialog => dialog !== box &&
+        !dialog.querySelector(subjectSelector) && !dialog.querySelector(bodySelector) &&
+        prompt.test(dialog.innerText || dialog.textContent)) ||
         prompt.test(copy.textContent) ||
-        [...box.querySelectorAll(driveSelector)].some(link => !body.contains(link)) ||
+        driveLinksIn(box).some(link => !body.contains(link)) ||
         [...driveLinks(body)].some(([href, count]) => count > (originalLinks.get(href) ?? 0))) {
       throw new Error('偵測到 Google Drive 連結或分享權限要求，已停止操作。系統不會自動開放分享權限，請於 Gmail 手動確認。');
     }
@@ -225,28 +248,36 @@
     };
     const missingTo = '找不到 Gmail 收件人欄位。';
     const initial = await waitFor(findTo, missingTo);
+    const hasResidue = pending => [...box.querySelectorAll('input, textarea')].some(input =>
+      input !== subject && input !== pending && !['hidden', 'file'].includes(input.type) &&
+      input.name !== 'from' && input.getAttribute('data-recipient-type') !== 'from' && input.value);
     if (subject.value || initial.input.value || hasBodyContent(body) || box.querySelector(attachmentSelector) ||
         box.querySelector('input[name="attach"]')?.files?.length ||
-        [...box.querySelectorAll(recipientSelector)].some(input => input.value) ||
+        hasResidue() ||
         [...box.querySelectorAll(chipSelector)].some(chip => !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'))) {
       throw new Error('撰寫視窗已有草稿，請重新帶入。');
     }
     const expected = new Set();
     let subjectWritten = false;
     let writtenBody;
+    const snapshotBody = () => JSON.stringify([
+      bodyContent(body).innerHTML,
+      [...body.querySelectorAll('.gmail_signature')].map(node => node.innerHTML)
+    ]);
     function checkDraftState(pendingInput, waiting = false) {
       checkTarget();
       const target = toField(box);
-      const actual = target ? toAddresses(target.row) : [];
+      const actual = target ? toAddresses(target.row, box) : [];
       const chips = [...box.querySelectorAll(chipSelector)].filter(chip =>
         !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'));
+      for (const chip of chips) rejectCopyChip(chip, box);
       if (chips.length !== actual.length || actual.length > expected.size ||
           new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
           (!waiting && actual.length !== expected.size) ||
-          [...box.querySelectorAll(recipientSelector)].some(input => input !== pendingInput && input.value) ||
+          hasResidue(pendingInput) ||
           subject.value !== (subjectWritten ? title : '') ||
           (writtenBody === undefined ? hasBodyContent(body) :
-            !hasBodyContent(body) || bodyContent(body).textContent !== writtenBody)) {
+            !hasBodyContent(body) || snapshotBody() !== writtenBody)) {
         throw new Error('Gmail 草稿內容已變更，已中止帶入。');
       }
       return actual.length === expected.size;
@@ -285,37 +316,41 @@
     const signature = body.querySelector('.gmail_signature');
     if (signature) body.prepend(template.content);
     else body.replaceChildren(template.content);
-    writtenBody = bodyContent(body).textContent;
+    writtenBody = snapshotBody();
+    const originalLinks = driveLinks(body);
     body.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     checkDraftState();
-    if (files.length) {
-      const transfer = new DataTransfer();
-      for (const file of files) transfer.items.add(file);
-      const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
-        box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
+    if (!files.length) {
       await ensureActive();
-      const originalLinks = driveLinks(body);
-      checkDrive(page, box, body, originalLinks);
-      if (input) {
-        input.files = transfer.files;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      } else {
-        body.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
-      }
-      let readySince;
-      await waitFor(() => {
-        checkDraftState();
-        if (!attachmentsReady(box, files, page, body, originalLinks)) {
-          readySince = undefined;
-          return false;
-        }
-        const now = Date.now();
-        readySince ??= now;
-        return now - readySince >= 300;
-      }, attachmentError);
-      await ensureActive();
-      checkDrive(page, box, body, originalLinks);
+      checkTarget();
+      return;
     }
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
+      box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
+    await ensureActive();
+    checkDrive(page, box, body, originalLinks);
+    if (input) {
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      body.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }
+    let readySince;
+    await waitFor(() => {
+      checkDraftState();
+      if (!attachmentsReady(box, files, page, body, originalLinks)) {
+        readySince = undefined;
+        return false;
+      }
+      const now = Date.now();
+      readySince ??= now;
+      return now - readySince >= 300;
+    }, attachmentError);
+    await ensureActive();
+    checkTarget();
+    if (!attachmentsReady(box, files, page, body, originalLinks)) throw new Error(attachmentError);
   }
 
   if (typeof module !== 'undefined' && module.exports) {
