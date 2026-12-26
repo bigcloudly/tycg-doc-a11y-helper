@@ -12,20 +12,21 @@ let archiveSourceMode = 'helper';
 let savedLastChoices = {};
 let savedPresets = {};
 let rememberChoices = true;
-const parentFileWaiters = new Map();
+let announcementToken;
 const ATTACHMENT_POLL_MS = 3000;
 const DOWNLOADING = '正在下載公文附件';
-let downloadFinished = null;
-let parentRequestSeq = 1;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-function requestParentBrowserFiles(type, payload = {}) {
-  if (window.parent === window) return Promise.resolve(null);
-  return new Promise(resolve => {
-    const requestId = `req-${parentRequestSeq++}`;
-    const timer = setTimeout(() => { parentFileWaiters.delete(requestId); resolve(null); }, 4000);
-    parentFileWaiters.set(requestId, data => { clearTimeout(timer); resolve(data); });
-    window.parent.postMessage({ type, requestId, ...payload }, '*');
-  });
+async function requestParentBrowserFiles(action, payload = {}) {
+  if (window.parent === window || !announcementToken) return null;
+  const sessionToken = announcementToken;
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'ANNOUNCEMENT_PARENT_BRIDGE', action, sessionToken, documentNo: currentDraftMeta.documentNo, payload
+    });
+    return sessionToken === announcementToken ? result : null;
+  } catch (error) {
+    return { ok: false, error: error.message, text: error.message };
+  }
 }
 let originalTitle = '';
 function showTitleChoice() {
@@ -38,50 +39,74 @@ function showTitleChoice() {
   $('title-choice-text').textContent = usingOriginal ? '目前使用公文原主旨。' : `已由公文主旨整理，請確認。原主旨：${originalTitle}`;
   $('title-toggle').textContent = usingOriginal ? '改用整理後標題' : '改用原主旨';
 }
+let pendingOcrSnapshot = null;
 function applyDraft(draft) {
+  pendingOcrSnapshot = null;
+  clearManualFiles();
+  lastPublished = null;
+  attachmentRun++;
+  attachmentsBusy = '';
+  resolvedArchiveFolder = '';
+  attachmentChoices.clear();
+  $('archive-files')?.querySelectorAll('label').forEach(label => label.remove());
+  if ($('post-publish-actions')) $('post-publish-actions').hidden = true;
   originalTitle = String(draft?.title || '').replace(/\s+/g, ' ').trim();
   $('title').value = tidyTitle(originalTitle);
   showTitleChoice();
   $('body').value = String(draft?.html || '');
   $('format').value = 'html';
   currentDraftMeta = {
+    expectedArchiveName: String(draft?.expectedArchiveName || ''),
+    browserFolder: String(draft?.browserFolder || ''),
     archiveFolder: String(draft?.archiveFolder || ''),
     rootFolder: String(draft?.rootFolder || ''),
     documentNo: String(draft?.documentNo || ''),
     mergedFilename: String(draft?.mergedFilename || ''),
     hasAttachments: Boolean(draft?.hasAttachments)
   };
-  if (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo)) {
-    prepareAttachments().catch(() => {});
-  }
+  prepareAttachments().catch(() => {});
   autoFixBareUrls();
   updatePreviewSafe();
   updateSummary();
 }
-window.addEventListener('message', event => {
+let announcementRead = 0;
+window.addEventListener('message', async event => {
   if (window.parent === window || event.source !== window.parent ||
       !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
-  if (event.data?.type === 'ANNOUNCEMENT_BROWSER_FILES' || event.data?.type === 'ANNOUNCEMENT_BROWSER_FILE_DATA') {
-    const waiter = parentFileWaiters.get(event.data.requestId);
-    if (waiter) { parentFileWaiters.delete(event.data.requestId); waiter(event.data); }
-    return;
-  }
-  if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
+  const { type, sessionToken } = event.data || {};
+  if (!['ANNOUNCEMENT_DRAFT', 'ANNOUNCEMENT_REOPENED'].includes(type) ||
+      typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken)) return;
+  const read = ++announcementRead;
+  const key = 'announcementDraft:' + sessionToken;
+  const records = await chrome.storage.session.get(key).catch(() => null);
+  const session = records?.[key];
+  if (read !== announcementRead || session?.origin !== event.origin ||
+      !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now() || !session.draft) return;
+  const { draft } = session;
+  if (type === 'ANNOUNCEMENT_REOPENED' && parentDraftReceived && draft.documentNo === currentDraftMeta.documentNo && String(draft.title || '').replace(/\s+/g, ' ').trim() === originalTitle) {
     // Attachments may have been downloaded since this window was last shown.
-    if (event.data.documentNo === currentDraftMeta.documentNo) {
-      currentDraftMeta.rootFolder = String(event.data.rootFolder || '');
-      currentDraftMeta.archiveFolder = String(event.data.archiveFolder || '');
+    announcementToken = sessionToken;
+    const paths = {
+      browserFolder: String(draft.browserFolder || ''),
+      rootFolder: String(draft.rootFolder || ''),
+      archiveFolder: String(draft.archiveFolder || '')
+    };
+    if (Object.keys(paths).some(key => paths[key] !== currentDraftMeta[key])) {
+      currentDraftMeta = { ...currentDraftMeta, ...paths };
+      attachmentRun++;
+      attachmentsBusy = attachmentsBusyAcknowledged = '';
+      resolvedArchiveFolder = '';
+      archiveSourceMode = '';
+      attachmentChoices.clear();
+      $('archive-files')?.replaceChildren();
+      updateSummary();
     }
     if (!attachmentsBusy) prepareAttachments().catch(() => {});
     return;
   }
-  if (event.data?.type === 'ANNOUNCEMENT_DOWNLOAD_DONE') {
-    downloadFinished?.(event.data);
-    return;
-  }
-  if (event.data?.type !== 'ANNOUNCEMENT_DRAFT') return;
+  announcementToken = sessionToken;
   parentDraftReceived = true;
-  applyDraft(event.data.draft);
+  applyDraft(draft);
   if (!inspected && !connectInFlight) report('已帶入目前公文的主旨與公告 HTML。');
 });
 if (new URLSearchParams(location.search).has('embedded')) {
@@ -463,10 +488,11 @@ function isRejectedBySchool(resultHtml, payload) {
   if (squash(resultHtml).includes(squash(payload.title))) return false;
   throw new Error('無法確認學校網站是否已儲存。請先到學校網站查看這則公告，不要直接重複發佈。');
 }
-async function updatePublishedDirectly(editUrlStr, entry, payload, attachments = [], publishedTitle = '') {
+async function updatePublishedDirectly(editUrlStr, entry, payload, attachments = [], publishedTitle = '', unchanged = null) {
   report('正在將修改後的公告內容一鍵同步更新至學校網站…');
   const editUrl = new URL(editUrlStr);
   const { parsed, finalUrl } = await fetchAnnouncementForm(editUrl, { allowEdit: true });
+  if (unchanged && !unchanged()) throw new Error('公告已切換至其他公文，已停止同步更新。');
   // The edit link may come from a list page, so make sure it opens this announcement.
   const plain = text => String(text || '').replace(/\s+/g, '');
   const current = plain(parsed.snapshot.title), expected = plain(publishedTitle);
@@ -579,40 +605,101 @@ function isDefaultPublicAttachment(file) {
   if (/_舊版\d|本文原檔|無障礙\.html$|轉檔報告/i.test(name)) return false;
   return ['.pdf', '.odt', '.ods', '.odp'].includes(ext);
 }
-async function loadArchiveAttachments() {
+function validFilename(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 255 &&
+    !/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]|[. ]$|\.\./.test(name) &&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(name);
+}
+
+function normalizeFolder(path) {
+  if (typeof path !== 'string') return null;
+  const value = path.replace(/\//g, '\\');
+  const drive = /^[a-z]:\\/i.test(value);
+  if (!drive && !value.startsWith('\\\\')) return null;
+  const normalized = value.replace(/\\+$/, '');
+  const parts = normalized.slice(drive ? 3 : 2).split('\\');
+  if (drive && normalized.length === 2) return normalized.toLowerCase();
+  if ((!drive && parts.length < 2) || !parts.every(validFilename)) return null;
+  return normalized.toLowerCase();
+}
+
+function directChild(root, folder) {
+  const path = normalizeFolder(folder);
+  return path && path.startsWith(root + '\\') && !path.slice(root.length + 1).includes('\\');
+}
+
+function matchesArchiveFolder(root, folder, meta) {
+  if (!directChild(root, folder)) return false;
+  const tail = name => name.toLowerCase().replace(/^\d{7}-/, '');
+  const actual = tail(normalizeFolder(folder).split('\\').pop());
+  const expected = meta.archiveFolder
+    ? normalizeFolder(meta.archiveFolder)?.split('\\').pop()
+    : meta.expectedArchiveName;
+  return Boolean(actual && validFilename(expected) && actual === tail(expected));
+}
+
+async function approvedRoot(folder, unchanged, expectedMeta = currentDraftMeta) {
+  const { archiveRootFolder } = await chrome.storage.local.get({ archiveRootFolder: '' });
+  if (!unchanged() || expectedMeta !== currentDraftMeta) return null;
+  const root = normalizeFolder(archiveRootFolder);
+  if (!root || root !== normalizeFolder(expectedMeta.rootFolder)) return null;
+  if (expectedMeta.archiveFolder && !directChild(root, expectedMeta.archiveFolder)) return null;
+  return folder === undefined || matchesArchiveFolder(root, folder, expectedMeta) ? root : null;
+}
+
+function snapshotMatches(draft, run, source, folder) {
+  return () => draft === currentDraftMeta && run === attachmentRun &&
+    source === archiveSourceMode && folder === resolvedArchiveFolder;
+}
+
+async function loadArchiveAttachments(run = attachmentRun) {
   const box = $('archive-files');
   if (!box) return { files: [], reports: [] };
+  const current = currentDraftMeta;
   let rawFiles = [];
-  archiveSourceMode = 'helper';
-  if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo))) {
+  let sourceMode = 'helper';
+  let folder = '';
+  if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.expectedArchiveName && currentDraftMeta.documentNo))) {
     try {
+      const root = await approvedRoot(undefined, () => current === currentDraftMeta && run === attachmentRun, current);
+      if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
+      if (!root) throw new Error('公文資料夾未經核准。');
       const res = await fetch(`${HELPER_URL}/list-folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          folder: currentDraftMeta.archiveFolder,
-          rootFolder: currentDraftMeta.rootFolder,
-          documentNo: currentDraftMeta.documentNo,
+          folder: current.archiveFolder,
+          rootFolder: current.rootFolder,
+          documentNo: current.documentNo,
           // 文號 alone can match another agency's document, whose files must not be offered here.
-          folderTail: String(currentDraftMeta.archiveFolder || '').split('\\').pop().replace(/^\d{7}-/, '')
+          folderTail: String(current.archiveFolder || current.expectedArchiveName || '').split('\\').pop().replace(/^\d{7}-/, '')
         })
       });
+      if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
       if (res.ok) {
         const data = await res.json();
-        resolvedArchiveFolder = data.folder || '';
+        if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
+        if (!matchesArchiveFolder(root, data.folder, current)) throw new Error('公文資料夾名稱或核准根目錄不符。');
+        folder = data.folder;
         rawFiles = Array.isArray(data.files) ? data.files : [];
       }
     } catch {}
   }
+  if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
   if (!rawFiles.length && window.parent !== window) {
-    const browserData = await requestParentBrowserFiles('ANNOUNCEMENT_LIST_BROWSER_FILES');
-    if (browserData?.files?.length) {
-      archiveSourceMode = 'browser';
+    const browserData = await requestParentBrowserFiles('LIST_BROWSER_FILES');
+    if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
+    if (browserData?.files?.length && validFilename(browserData.folderName)) {
+      folder = browserData.folderName;
+      sourceMode = 'browser';
       rawFiles = browserData.files;
     }
   }
+  rawFiles = rawFiles.filter(file => validFilename(file?.name));
   const reports = rawFiles.filter(f => /_轉檔結果\.txt$/i.test(f.name));
   const files = rawFiles.filter(f => !/\.html?$/i.test(f.name) && !/轉檔報告|_轉檔結果\.txt$/i.test(f.name));
+  archiveSourceMode = sourceMode;
+  resolvedArchiveFolder = folder;
   rememberAttachmentChoices(files);
   box.querySelectorAll('label').forEach(el => el.remove());
   box.hidden = !files.length;
@@ -629,7 +716,7 @@ async function loadArchiveAttachments() {
   setAttachmentsHint(files.length
     ? `已偵測到本次公文資料夾共 ${files.length} 個附件（已自動預選可公開的 PDF／ODF 檔案，可自由調整勾選）。`
     : '目前尚未偵測到本次公文的已下載附件（可按「重新掃描公文附件」再試一次，或直接從下方手動選擇檔案）。');
-  return { files, reports };
+  return { files, reports, folder: sourceMode === 'helper' ? folder : '' };
 }
 // name -> { checked, size, ext } for the files on screen, so a rescan keeps the user's ticks.
 let attachmentChoices = new Map();
@@ -658,12 +745,15 @@ function setAttachmentsHint(text) {
 let attachmentsBusy = '';
 let attachmentsBusyAcknowledged = '';
 let attachmentRun = 0;
-async function isConversionFinished(report) {
+async function isConversionFinished(report, folder) {
+  if (!folder || !validFilename(report.name)) return false;
+  const unchanged = snapshotMatches(currentDraftMeta, attachmentRun, archiveSourceMode, resolvedArchiveFolder);
   try {
+    if (folder !== resolvedArchiveFolder || !await approvedRoot(folder, unchanged) || !unchanged()) return false;
     const res = await fetch(`${HELPER_URL}/read-file-base64`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: resolvedArchiveFolder, filename: report.name })
+      body: JSON.stringify({ folder, filename: report.name })
     });
     const data = await res.json();
     if (!data?.ok || !data.base64) return false;
@@ -677,11 +767,12 @@ async function followConversions(run) {
   let last = '', steady = 0;
   const deadline = Date.now() + 6 * 60 * 1000;
   while (run === attachmentRun) {
-    const { files, reports } = await loadArchiveAttachments();
+    const { files, reports, folder } = await loadArchiveAttachments(run);
     if (run !== attachmentRun) return;
     if (archiveSourceMode !== 'helper' || !reports.length) break;
     for (const report of reports) {
-      if (!finished.has(report.name) && await isConversionFinished(report)) finished.add(report.name);
+      if (run !== attachmentRun) return;
+      if (!finished.has(report.name) && await isConversionFinished(report, folder)) finished.add(report.name);
     }
     if (run !== attachmentRun) return;
     const waiting = reports.filter(report => !finished.has(report.name)).length;
@@ -705,7 +796,12 @@ async function prepareAttachments() {
   if (attachmentsBusy === DOWNLOADING) return;
   const run = ++attachmentRun;
   attachmentsBusy = '';
-  const { files } = await loadArchiveAttachments();
+  const { archiveFolder, rootFolder, browserFolder, expectedArchiveName, documentNo } = currentDraftMeta;
+  if ((!archiveFolder && !rootFolder && !browserFolder) || (!expectedArchiveName && !documentNo)) {
+    setAttachmentsHint('請由下方手動選擇電腦檔案。');
+    return;
+  }
+  const { files } = await loadArchiveAttachments(run);
   if (run !== attachmentRun) return;
   const own = files.filter(f => f.name !== currentDraftMeta.mergedFilename && !/_(?:批核|公假)\.pdf$/i.test(f.name));
   const hasOriginal = own.some(f => /本文原檔/.test(f.name));
@@ -714,12 +810,10 @@ async function prepareAttachments() {
   if (!ready && window.parent !== window && currentDraftMeta.rootFolder) {
     attachmentsBusy = DOWNLOADING;
     setAttachmentsHint(`${DOWNLOADING}，完成後會自動列在這裡。您可以先核對標題與內容。`);
-    const result = await new Promise(resolve => {
-      downloadFinished = resolve;
-      window.parent.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS', documentNo: currentDraftMeta.documentNo,
-        mode: hasOriginal ? 'attachments' : 'all' }, '*');
+    const result = await requestParentBrowserFiles('DOWNLOAD_ATTACHMENTS', {
+      mode: hasOriginal ? 'attachments' : 'all'
     });
-    downloadFinished = null;
+    if (run !== attachmentRun) return;
     attachmentsBusy = '';
     if (!result?.ok) failure = result?.text || '附件下載沒有完成。';
   }
@@ -732,8 +826,12 @@ function checkAttachmentsReady() {
   attachmentsBusyAcknowledged = attachmentsBusy;
   throw new Error(`${attachmentsBusy}，還沒有發佈。請等附件清單更新後再按發佈；若不需要等，再按一次就會以目前勾選的附件發佈。`);
 }
-function base64ToBlob(base64, filename) {
+function base64ToBlob(base64, filename, expectedSize) {
   const binary = atob(base64);
+  if (arguments.length === 3 && (!Number.isSafeInteger(expectedSize) || binary.length !== expectedSize ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length % 4)) {
+    throw new Error('附件資料格式或大小錯誤。');
+  }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const ext = (filename.split('.').pop() || '').toLowerCase();
@@ -759,31 +857,49 @@ function clearManualFiles() {
   updateSummary();
 }
 async function collectSelectedAttachments() {
+  const snapDraft = currentDraftMeta;
+  const snapRun = attachmentRun;
+  const snapSource = archiveSourceMode;
+  const snapFolder = resolvedArchiveFolder;
+  const unchanged = snapshotMatches(snapDraft, snapRun, snapSource, snapFolder);
+  const check = () => {
+    if (!unchanged()) throw new Error('附件清單或公文已變更，請重新確認後再發佈。');
+  };
   const files = [];
   const archiveBox = $('archive-files');
   const checkedNames = archiveBox && !archiveBox.hidden
     ? [...archiveBox.querySelectorAll('input:checked')].map(el => el.value)
     : [];
   for (const filename of checkedNames) {
-    if (archiveSourceMode === 'browser') {
-      const data = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename });
-      if (!data?.ok || !data.buffer) throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
-      files.push({ name: data.name || filename, blob: new Blob([data.buffer], { type: data.mime || 'application/octet-stream' }) });
+    check();
+    if (!validFilename(filename)) throw new Error('附件檔名無效。');
+    if (snapSource === 'browser') {
+      const data = await requestParentBrowserFiles('READ_BROWSER_FILE', { filename, expectedSubFolder: snapFolder });
+      check();
+      if (!data?.ok || data.name !== filename || typeof data.base64 !== 'string') throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
+      files.push({ name: filename, blob: base64ToBlob(data.base64, filename, data.size) });
       continue;
     }
-    if (!resolvedArchiveFolder) break;
+    if (!await approvedRoot(snapFolder, unchanged)) {
+      check();
+      throw new Error('公文資料夾未經核准。');
+    }
+    check();
     const res = await fetch(`${HELPER_URL}/read-file-base64`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folder: resolvedArchiveFolder, filename })
+      body: JSON.stringify({ folder: snapFolder, filename })
     });
+    check();
     const data = await res.json();
+    check();
     if (!data?.ok || !data.base64) throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
-    files.push({ name: data.name || filename, blob: base64ToBlob(data.base64, data.name || filename) });
+    files.push({ name: filename, blob: base64ToBlob(data.base64, filename) });
   }
   const manualInput = $('manual-files');
   if (manualInput?.files?.length) {
     for (const file of manualInput.files) {
+      if (!validFilename(file.name)) throw new Error('附件檔名無效。');
       files.push({ name: file.name, blob: file });
     }
   }
@@ -865,12 +981,13 @@ function buildDirectPublishFormData(parsed, payload, attachments = []) {
       throw new Error('此校表單未提供標準檔案上傳欄位，無法隨表單直接附檔；請取消勾選附件，或改用「填入公告並開啟學校頁面確認」上傳附件。');
     }
     for (const file of attachments) {
+      if (!validFilename(file.name)) throw new Error('附件檔名無效。');
       fd.append(fileFieldName, file.blob, file.name);
     }
   }
   return fd;
 }
-async function publishDirectly(entry, payload, attachments = []) {
+async function publishDirectly(entry, payload, attachments = [], unchanged = () => true) {
   report(attachments.length
     ? `正在背景送出公告與 ${attachments.length} 個附件至學校網站（不切換分頁）…`
     : '正在背景送出公告至學校網站（不切換分頁）…');
@@ -879,6 +996,7 @@ async function publishDirectly(entry, payload, attachments = []) {
   const rawAction = parsed.form.getAttribute?.('action') || '';
   const actionUrl = new URL(rawAction || finalUrl, finalUrl);
   if (actionUrl.origin !== entry.origin) throw new Error('表單送出網址不在指定學校網域內，已停止送出。');
+  if (!unchanged()) throw new Error('附件清單或公文已變更，請重新確認後再發佈。');
   const postRes = await fetch(actionUrl.href, { method: 'POST', credentials: 'include', body: fd, redirect: 'follow' });
   if (!postRes.ok) throw new Error(`發佈失敗（HTTP ${postRes.status}），請改用「填入公告並開啟學校頁面確認」。`);
   const resultUrl = postRes.url || actionUrl.href;
@@ -1115,7 +1233,11 @@ async function runBrowserTesseractOcr(imageBlob, filename) {
   const lines = cleanOcrLines(res?.data?.text || '');
   return { ok: true, language: 'Tesseract.js 離線繁中', lines, text: lines.join('\n') };
 }
-async function runLocalOcrRequest(payload, fallbackBlob = null) {
+async function runLocalOcrRequest(payload, fallbackBlob, unchanged) {
+  if (!validFilename(payload.filename)) throw new Error('圖片檔名無效。');
+  if (!fallbackBlob && (!payload.folder || !await approvedRoot(payload.folder, unchanged) || !unchanged())) {
+    throw new Error('公文資料夾未經核准。');
+  }
   let helperErr = '';
   try {
     const res = await fetch(`${HELPER_URL}/ocr-file`, {
@@ -1134,6 +1256,7 @@ async function runLocalOcrRequest(payload, fallbackBlob = null) {
   }
   if (payload?.folder && payload?.filename) {
     try {
+      if (!await approvedRoot(payload.folder, unchanged) || !unchanged()) return;
       const readRes = await fetch(`${HELPER_URL}/read-file-base64`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1162,55 +1285,57 @@ function appendOcrTextToEditor(filename, text) {
     prepareHtml();
   }
 }
+async function insertOcr(filename, file, snapshot = {
+  draft: currentDraftMeta, run: attachmentRun, source: archiveSourceMode, folder: resolvedArchiveFolder
+}) {
+  const { draft, run, source: ocrSource, folder: ocrFolder } = snapshot;
+  const unchanged = snapshotMatches(draft, run, ocrSource, ocrFolder);
+  try {
+    if (!validFilename(filename)) throw new Error('圖片檔名無效。');
+    report(`正在使用本機 OCR 辨識「${filename}」…`);
+    if (!file && ocrSource === 'browser') {
+      const data = await requestParentBrowserFiles('READ_BROWSER_FILE', { filename, expectedSubFolder: ocrFolder });
+      if (!unchanged()) return;
+      if (!data?.ok || data.name !== filename || typeof data.base64 !== 'string') throw new Error(`無法讀取圖片「${filename}」。`);
+      file = base64ToBlob(data.base64, filename, data.size);
+    }
+    const payload = { filename, maxPages: 2 };
+    if (file) {
+      payload.base64 = await fileToBase64(file);
+      if (!unchanged()) return;
+    } else {
+      payload.folder = ocrFolder;
+    }
+    const result = await runLocalOcrRequest(payload, file, unchanged);
+    if (!unchanged()) return;
+    appendOcrTextToEditor(filename, result.text);
+    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
+  } catch (error) {
+    if (unchanged()) report(error.message);
+  }
+}
 if ($('ocr-insert')) handle('ocr-insert', async () => {
   const archiveBox = $('archive-files');
   const checkedImages = archiveBox && !archiveBox.hidden
     ? [...archiveBox.querySelectorAll('input:checked')].map(el => el.value).filter(n => /\.(?:jpe?g|png|bmp|gif|webp)$/i.test(n))
     : [];
   const manualImages = [...($('manual-files')?.files || [])].filter(f => /\.(?:jpe?g|png|bmp|gif|webp|pdf)$/i.test(f.name));
-  if (checkedImages.length) {
-    report(`正在使用 Windows 本機 OCR 辨識「${checkedImages[0]}」…`);
-    let payload;
-    let fallbackBlob = null;
-    if (archiveSourceMode === 'browser') {
-      const fileData = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename: checkedImages[0] });
-      if (!fileData?.ok || !fileData.buffer) throw new Error(`無法讀取圖片「${checkedImages[0]}」。`);
-      fallbackBlob = new Blob([fileData.buffer], { type: fileData.mime || 'image/jpeg' });
-      const base64 = await fileToBase64(fallbackBlob);
-      payload = { filename: checkedImages[0], base64, maxPages: 2 };
-    } else {
-      payload = { folder: resolvedArchiveFolder, filename: checkedImages[0], maxPages: 2 };
-    }
-    const result = await runLocalOcrRequest(payload, fallbackBlob);
-    appendOcrTextToEditor(checkedImages[0], result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-    return;
-  }
-  if (manualImages.length) {
-    report(`正在使用本機 OCR 辨識「${manualImages[0].name}」…`);
-    const base64 = await fileToBase64(manualImages[0]);
-    const result = await runLocalOcrRequest({ filename: manualImages[0].name, base64, maxPages: 2 }, manualImages[0]);
-    appendOcrTextToEditor(manualImages[0].name, result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-    return;
-  }
+  if (checkedImages.length) return insertOcr(checkedImages[0]);
+  if (manualImages.length) return insertOcr(manualImages[0].name, manualImages[0]);
   if ($('ocr-file-input')) {
     $('ocr-file-input').value = '';
+    pendingOcrSnapshot = {
+      draft: currentDraftMeta, run: attachmentRun, source: archiveSourceMode, folder: resolvedArchiveFolder
+    };
     $('ocr-file-input').click();
   }
 });
 if ($('ocr-file-input')) $('ocr-file-input').addEventListener('change', async () => {
+  const snapshot = pendingOcrSnapshot;
+  pendingOcrSnapshot = null;
+  if (!snapshot || !snapshotMatches(snapshot.draft, snapshot.run, snapshot.source, snapshot.folder)()) return;
   const file = $('ocr-file-input').files?.[0];
-  if (!file) return;
-  try {
-    report(`正在使用本機 OCR 辨識「${file.name}」…`);
-    const base64 = await fileToBase64(file);
-    const result = await runLocalOcrRequest({ filename: file.name, base64, maxPages: 2 }, file);
-    appendOcrTextToEditor(file.name, result.text);
-    report(`已完成本機 OCR 辨識（${result.language || 'Windows OCR'}，共 ${result.lines?.length || 0} 行），已插入上方預覽區供您微調。`);
-  } catch (error) {
-    report(error.message);
-  }
+  if (file) await insertOcr(file.name, file, snapshot);
 });
 let previewTimer = null;
 if ($('body')) $('body').addEventListener('input', () => {
@@ -1232,7 +1357,13 @@ if (typeof document.querySelectorAll === 'function') {
   }
 }
 if ($('publish')) handle('publish',async()=>{
+  const publishedDraft = currentDraftMeta;
+  const publishedRun = attachmentRun;
+  const publishedSource = archiveSourceMode;
+  const publishedFolder = resolvedArchiveFolder;
+  const unchanged = snapshotMatches(publishedDraft, publishedRun, publishedSource, publishedFolder);
   const url = await authorize();
+  if (!unchanged()) return;
   const entry = announcementEntry();
   if (!inspected || inspected.site !== url.href) throw new Error('請先讀取此學校公告的標籤／群組並確認選項。');
   if (!$('title').value.trim()) throw new Error('請輸入公告標題。');
@@ -1245,10 +1376,13 @@ if ($('publish')) handle('publish',async()=>{
   }
   checkAttachmentsReady();
   const attachments = await collectSelectedAttachments();
-  const result = await publishDirectly(entry, {title, html:data.html, tags:selected('tags'), groups:selected('groups')}, attachments);
+  if (!unchanged()) return;
+  const result = await publishDirectly(entry, {title, html:data.html, tags:selected('tags'), groups:selected('groups')}, attachments, unchanged);
+  if (!unchanged()) return;
   await persistLastChoice();
   const editUrl = result.editUrl || deriveEditUrl(entry, result.url);
-  lastPublished = { url: result.url, editUrl, site: url.href, title };
+  if (!unchanged()) return;
+  lastPublished = { documentNo: publishedDraft.documentNo, url: result.url, editUrl, site: url.href, title };
   clearManualFiles();
   const postBox = $('post-publish-actions');
   if (postBox) {
@@ -1263,8 +1397,12 @@ if ($('publish')) handle('publish',async()=>{
   report(`公告已直接發佈完成（未切換分頁）${result.attachmentCount ? `，共附檔 ${result.attachmentCount} 個` : ''}${fixedUrls ? `，並已將 ${fixedUrls} 個裸網址改成連結` : ''}！${editUrl ? ' 若需修改內容，直接於上方編輯後按「一鍵同步更新已發佈公告」即可。' : ''}${result.url ? `\n公告網址：${result.url}` : ''}`);
 });
 if ($('sync-update')) handle('sync-update', async () => {
-  if (!lastPublished?.editUrl) throw new Error('找不到剛發佈的公告編號，請按「查看已發佈公告」前往學校網站修改。');
-  const url = await authorize();
+  const syncDraft = currentDraftMeta;
+  const syncPublished = lastPublished;
+  const unchanged = () => syncDraft === currentDraftMeta && syncPublished === lastPublished;
+  if (!syncPublished?.editUrl) throw new Error('找不到剛發佈的公告編號，請按「查看已發佈公告」前往學校網站修改。');
+  await authorize();
+  if (!unchanged()) throw new Error('公文已切換，已停止同步更新。');
   const entry = announcementEntry();
   if (!$('title').value.trim()) throw new Error('請輸入公告標題。');
   autoFixBareUrls();
@@ -1272,22 +1410,30 @@ if ($('sync-update')) handle('sync-update', async () => {
   if (data.warnings.length) throw new Error(data.warnings.join('\n'));
   const manualInput = $('manual-files');
   const attachments = manualInput?.files?.length
-    ? [...manualInput.files].map(file => ({ name: file.name, blob: file }))
+    ? [...manualInput.files].map(file => {
+      if (!validFilename(file.name)) throw new Error('附件檔名無效。');
+      return { name: file.name, blob: file };
+    })
     : [];
-  const updated = await updatePublishedDirectly(lastPublished.editUrl, entry, {
-    title: $('title').value.trim(),
+  if (!unchanged()) throw new Error('公文已切換，已停止同步更新。');
+  const nextTitle = $('title').value.trim();
+  const updated = await updatePublishedDirectly(syncPublished.editUrl, entry, {
+    title: nextTitle,
     html: data.html,
     tags: selected('tags'),
     groups: selected('groups')
-  }, attachments, lastPublished.title);
-  lastPublished = { ...lastPublished, title: $('title').value.trim() };
+  }, attachments, syncPublished.title, unchanged);
+  if (!unchanged()) return;
+  lastPublished = { ...syncPublished, title: nextTitle };
+  const published = lastPublished;
   clearManualFiles();
   await persistLastChoice();
+  if (syncDraft !== currentDraftMeta || published !== lastPublished) return;
   report(`已將修改後的內容一鍵同步更新至學校網站！${updated.url ? `\n公告網址：${updated.url}` : ''}`);
 });
 if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () => {
   if (window.parent !== window) {
-    window.parent.postMessage({ type: 'ANNOUNCEMENT_POST_FILE' }, '*');
+    if (lastPublished?.documentNo === currentDraftMeta.documentNo) requestParentBrowserFiles('POST_FILE');
   }
 });
 handle('fill',async()=>{

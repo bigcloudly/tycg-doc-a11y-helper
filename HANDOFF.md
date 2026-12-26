@@ -1,5 +1,5 @@
-- 目前階段：客製化 ROADMAP 建置與檢核（`chore/customize-roadmap`）
-- 剛完成項目：建立 `ROADMAP.md`（聚焦 Gmail 網頁寄送功能三階段規劃）並完成基準檢查與 Codex 唯讀檢視。
-- 關鍵檔案／環境：`ROADMAP.md`、`HANDOFF.md`
-- 待辦／已知限制：待使用者確認後合併回 `main`，即可依 Phase 1 開立 `feat/` 分支進入功能開發。
-- 建議下一棒代理與階段：Antigravity（收尾確認，分支：`chore/customize-roadmap`）
+目前階段：Step 7｜已完成跨公文重開修正、全量回歸測試與 Edge 冒煙測試
+剛完成項目：公告收到不同公文之受信任 ANNOUNCEMENT_REOPENED 時完整套用新公文與新 token；20 支 JS 語法、108 項 Node 測試、16 項 Python 測試與 Edge 冒煙全數通過
+關鍵檔案：src/announcement.js, tests/announcement-background.test.cjs, HANDOFF.md
+待辦事項／已知限制：9 項 Playwright 測試因未安裝 playwright 套件未執行，已以實機 Edge 未封裝載入及攔截 DOM 冒煙測試驗證；尚未於真實線上 Gmail/EDMS 網站實測
+建議下一棒代理與分支名稱：Codex（最終唯讀審查）｜分支：feat/gmail-send-phase1

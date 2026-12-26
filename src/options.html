@@ -52,6 +52,7 @@
 
       <fieldset id="panel-visibility">
         <legend>公文助手面板顯示</legend>
+        <label class="checkbox"><input name="gmail" type="checkbox" checked>寄送 Gmail</label>
         <label class="checkbox"><input name="schoolSite" type="checkbox" checked>公告到學校網站</label>
         <label class="checkbox"><input name="leavePdf" type="checkbox" checked>合併本文與批核紀錄</label>
         <label class="checkbox"><input name="html" type="checkbox" checked>產生公告 HTML</label>
@@ -61,7 +62,31 @@
       <button type="submit">儲存設定</button>
       <output id="status" aria-live="polite"></output>
     </form>
+    <form id="gmail-account-form">
+      <label>預期寄件帳號／網域（選填）
+        <input id="gmail-expected-account" placeholder="user@example.edu.tw 或 @example.edu.tw" autocomplete="off">
+      </label>
+      <button type="submit">儲存帳號設定</button>
+    </form>
+    <form id="gmail-recipients">
+      <h2>Gmail 常用收件名單管理</h2>
+      <label>稱呼<input name="name" type="text" maxlength="80"></label>
+      <label>Email<input name="email" type="email" required maxlength="254"></label>
+      <label>群組<input name="group" type="text" maxlength="80"></label>
+      <button type="submit">新增</button>
+      <label>匯入本機 JSON<input type="file" id="gmail-import" accept=".json,application/json"></label>
+      <details>
+        <summary>匯入格式說明／範例下載</summary>
+        <p>版本為 1，recipients 最多 500 筆。email 必填，name（稱呼）與 group（群組）選填。同一 Email 會合併，非空白欄位會更新。</p>
+        <pre id="gmail-example"></pre>
+        <a id="gmail-example-download" download="gmail-recipients.json">下載範例 JSON</a>
+      </details>
+      <output id="gmail-status" aria-live="polite"></output>
+      <div id="gmail-list"></div>
+      <button type="button" id="gmail-clear">清空全部名單</button>
+    </form>
   </main>
+  <script src="gmail-helper.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

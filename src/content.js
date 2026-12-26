@@ -14,6 +14,7 @@ let rootFolderReady = Promise.resolve();
 const panelIcons = {
   sign: '<path d="m3 17 3 1 12-12-3-3L3 15zm10-12 3 3M3 21h18"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  gmail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 6 9 7 9-7"/>',
   website: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6 6.5h.1m3 0h.1"/>',
   calendar: '<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 3v6m8-6v6M3 11h18M8 15h.1m4 0h.1m4 0h.1M8 18h.1m4 0h.1"/>',
   html: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>',
@@ -65,6 +66,7 @@ function init() {
       <button type="button" id="tycg-a11y-file">${panelIcon('sign')}<span>一鍵簽辦</span></button>
       <button type="button" id="tycg-a11y-all">${panelIcon('download')}<span>一鍵下載</span></button>
       <button type="button" id="tycg-a11y-announcement">${panelIcon('website')}<span>公告到學校網站</span></button>
+      <button type="button" id="tycg-a11y-gmail">${panelIcon('gmail')}<span>寄送 Gmail</span></button>
       <button type="button" id="tycg-a11y-calendar">${panelIcon('calendar')}<span>加入 Google 行事曆</span></button>
     </div>
     <details id="tycg-proposal-manager">
@@ -99,6 +101,7 @@ function init() {
   }, true);
   keepShortcutsOffPanel(panel);
   const optionalButtons = {
+    gmail: panel.querySelector('#tycg-a11y-gmail'),
     schoolSite: panel.querySelector('#tycg-a11y-announcement'),
     leavePdf: panel.querySelector('#tycg-a11y-leave-pdf'),
     html: panel.querySelector('#tycg-a11y-copy'),
@@ -147,14 +150,15 @@ function init() {
     notice.hidden = false;
   }).catch(() => {});
   document.getElementById('tycg-a11y-leave-pdf').addEventListener('click', mergeLeaveDocumentPdf);
-  document.getElementById('tycg-a11y-announcement').addEventListener('click', async () => {
-    try {
-      // The window asks for the download itself; only the folder choice needs this click.
-      if (!attachmentDownloadRunning) await ensureArchiveFolder().catch(error => setStatus(`存檔資料夾無法使用：${error.message}`));
-      const data = collectDocumentData();
-      showIntegratedAnnouncement(buildAnnouncementDraft(data, buildAccessibleFragment(data)));
-    } catch (error) { setStatus(`公告開啟失敗：${error.message}`); }
-  });
+  for (const [id, open] of [['announcement', showIntegratedAnnouncement], ['gmail', showIntegratedGmail]]) {
+    document.getElementById('tycg-a11y-' + id).addEventListener('click', async () => {
+      try {
+        if (!attachmentDownloadRunning) await ensureArchiveFolder().catch(error => setStatus('存檔資料夾無法使用：' + error.message));
+        const data = collectDocumentData();
+        await open(buildAnnouncementDraft(data, buildAccessibleFragment(data)));
+      } catch (error) { setStatus('預覽開啟失敗：' + error.message); }
+    });
+  }
   document.getElementById('tycg-a11y-calendar').addEventListener('click', () => {
     showCalendarReminder(collectDocumentData());
   });
@@ -188,7 +192,11 @@ function init() {
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "MONICA_RESULT") {
-      showAnnouncementHtml(message.html);
+      if (!message.sourceData) {
+        sendResponse({ ok: false, error: '缺少原公文資料，請重新開啟 Monica。' });
+        return false;
+      }
+      showAnnouncementHtml(message.html, message.sourceData);
       setStatus("已取回 Monica HTML，請核對內容後複製。");
       sendResponse({ok:true});
       return false;
@@ -669,6 +677,22 @@ async function downloadDocumentAndAttachments() {
   return runArchiveAction("all");
 }
 
+function documentIdentityHash(data) {
+  const subject = String(data.subject || "").replace(/\s+/g, " ").trim();
+  const identity = JSON.stringify([subject, normalizeText(data.text)]);
+  let low = 0x811c9dc5;
+  let high = 0x9e3779b9;
+  for (let i = 0; i < identity.length; i++) {
+    low = Math.imul(low ^ identity.charCodeAt(i), 0x01000193);
+    high = Math.imul(high ^ identity.charCodeAt(identity.length - 1 - i), 0x01000193);
+  }
+  return ((high >>> 0) * 0x100000 + (low & 0xfffff)).toString(36).padStart(10, "0");
+}
+
+function hasVerifiableDocumentIdentity(data) {
+  return Boolean(String(data?.documentNo || '').trim() || String(data?.text || '').replace(/\s+/g, '').trim());
+}
+
 function buildArchiveFolderName(data, date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit"
@@ -678,18 +702,21 @@ function buildArchiveFolderName(data, date = new Date()) {
   const subject = String(data.subject || "").replace(/\s+/g, " ").trim() || `公文${data.documentNo || "未命名"}`;
   const safeSubject = subject.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "");
   // Keep room for attachment names within common Windows path limits.
-  const suffix = data.documentNo ? `_${data.documentNo}` : "";
+  let suffix = "";
+  if (String(data.documentNo || "").trim()) suffix = `_${data.documentNo}`;
+  else if (hasVerifiableDocumentIdentity(data)) suffix = `_${documentIdentityHash(data)}`;
   const title = safeSubject.slice(0, 80 - suffix.length).replace(/[. ]+$/g, "") + suffix;
   return `${day}-${title || "公文"}`;
 }
 
-// Folders are named <民國日期>-<主旨>_<文號>. 文號 alone can repeat between agencies.
+// Match the complete subject and document number or identity hash across archive dates.
 function archiveFolderTail(folderName) {
   return folderName.replace(/^\d{7}-/, "");
 }
 
 async function findBrowserArchiveFolder(data) {
-  if (!data.documentNo || typeof selectedDirectoryHandle?.entries !== "function") return null;
+  if (!hasVerifiableDocumentIdentity(data)) return null;
+  if (typeof selectedDirectoryHandle?.entries !== "function") return null;
   const tail = archiveFolderTail(buildArchiveFolderName(data));
   let newest = null, newestName = "";
   for await (const [name, handle] of selectedDirectoryHandle.entries()) {
@@ -763,14 +790,21 @@ async function ensureArchiveFolder() {
   return true;
 }
 
-async function runArchiveAction(mode, { forAnnouncement = false } = {}) {
-  if (attachmentDownloadRunning) return { ok: false, text: '另一項下載或合併正在進行，請稍後再試。' };
+let archiveDownload;
+function runArchiveAction(mode, options) {
+  if (attachmentDownloadRunning) return Promise.resolve({ ok: false, text: '另一項下載或合併正在進行，請稍後再試。' });
+  archiveDownload = performArchiveAction(mode, options).finally(() => { archiveDownload = null; });
+  return archiveDownload;
+}
+
+async function performArchiveAction(mode, { forAnnouncement = false, matches } = {}) {
   attachmentDownloadRunning = true;
   const controls = [...document.querySelectorAll(`#${PANEL_ID} button, #${PANEL_ID} input`)];
   controls.forEach((control) => { control.disabled = true; });
   try {
     if (!await ensureArchiveFolder()) return { ok: false, text: '尚未選擇存檔資料夾，沒有下載附件。' };
     const context = await prepareArchiveContext();
+    if (matches && !matches(context.documentData)) throw new Error('目前頁面的公文已變更。');
     activeArchiveDirectoryHandle = context.directoryHandle;
     let documentResult = null;
     if (mode !== "attachments") documentResult = await saveDocument(context, { copy: !forAnnouncement });
@@ -784,7 +818,7 @@ async function runArchiveAction(mode, { forAnnouncement = false } = {}) {
       summary.push('Word／Excel 會在背景轉成 ODT／ODS 與 PDF；請查看資料夾內的「轉檔結果.txt」，確認完成或失敗原因');
     }
     setStatus(`${summary.join("；")}\n存檔位置：${context.nativeFolder || context.folderName}`);
-    if (mode === "all" && !forAnnouncement) showAnnouncementHtml(buildAccessibleFragment(context.documentData));
+    if (mode === "all" && !forAnnouncement) showAnnouncementHtml(buildAccessibleFragment(context.documentData), context.documentData);
     const failed = [documentResult?.ok === false, original?.failedAttachments.length, attachments?.failedAttachments.length].some(Boolean);
     return { ok: !failed, text: summary.join('；') };
   } catch (error) {
@@ -799,13 +833,15 @@ async function runArchiveAction(mode, { forAnnouncement = false } = {}) {
 
 async function copyAccessibleFragment() {
   try {
-    showAnnouncementHtml(buildAccessibleFragment(collectDocumentData()));
+    const data = collectDocumentData();
+    showAnnouncementHtml(buildAccessibleFragment(data), data);
   } catch (error) {
     setStatus(`轉換失敗：${error.message}`);
   }
 }
 
-function showAnnouncementHtml(fragment) {
+function showAnnouncementHtml(fragment, sourceData = collectDocumentData()) {
+  const snapshot = structuredClone(sourceData);
   document.getElementById("tycg-html-dialog")?.remove();
   const dialog = document.createElement("dialog");
   dialog.id = "tycg-html-dialog";
@@ -818,9 +854,14 @@ function showAnnouncementHtml(fragment) {
   dialog.querySelector("textarea").value = fragment;
   dialog.querySelector('[data-announcement]').addEventListener('click', async () => {
     try {
-      const draft = buildAnnouncementDraft(collectDocumentData(), fragment);
+      const current = collectDocumentData();
+      if (current.documentNo !== snapshot.documentNo || current.subject !== snapshot.subject ||
+          (!snapshot.documentNo && current.text !== snapshot.text)) {
+        throw new Error('目前頁面公文已切換，請關閉後重新產生公告 HTML。');
+      }
+      const draft = buildAnnouncementDraft(snapshot, fragment);
+      await showIntegratedAnnouncement(draft, true);
       dialog.close();
-      showIntegratedAnnouncement(draft, true);
     } catch (error) { dialog.querySelector('[role=status]').textContent = translateStaleError(error.message); }
   });
   dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
@@ -838,122 +879,297 @@ function showAnnouncementHtml(fragment) {
   dialog.showModal();
 }
 
+const browserSources = new WeakMap();
+
+function browserSourceId() {
+  if (!selectedDirectoryHandle) return '';
+  if (!browserSources.has(selectedDirectoryHandle)) {
+    browserSources.set(selectedDirectoryHandle, crypto.randomUUID());
+  }
+  return browserSources.get(selectedDirectoryHandle);
+}
+
 function buildAnnouncementDraft(data, html) {
-  const rootFolder = (selectedNativeFolder || document.getElementById('tycg-a11y-path')?.value || '').trim().replace(/[\\\/]+$/, '');
-  const archiveFolder = rootFolder ? `${rootFolder}\\${buildArchiveFolderName(data)}` : '';
+  const identified = hasVerifiableDocumentIdentity(data);
+  const rootFolder = (identified ? selectedNativeFolder || '' : '').trim().replace(/[\\\/]+$/, '');
+  const expectedArchiveName = identified ? buildArchiveFolderName(data) : '';
+  const archiveFolder = rootFolder ? `${rootFolder}\\${expectedArchiveName}` : '';
   return {
     title: data.subject || '',
     html,
+    sourceText: typeof data?.text === 'string' ? data.text : '',
     documentNo: data.documentNo || '',
     mergedFilename: buildLeavePdfFilename(data),
     hasAttachments: data.attachmentNames.length > 0,
+    attachmentCount: data.attachmentNames.length,
+    expectedArchiveName,
+    browserFolder: identified ? browserSourceId() : '',
     rootFolder,
     archiveFolder
   };
 }
 
-let announcementBridgeBound = false;
-let announcementDownload = Promise.resolve();
-let announcementSourceHtml = '';
+const previewDrafts = new WeakMap();
+const previewOpenQueues = new Map();
 function showIntegratedAnnouncement(draft, replaceExisting = false) {
-  const existing = document.getElementById('tycg-announcement-dialog');
+  return showIntegratedPreview('announcement', draft, replaceExisting);
+}
+
+const gmailSessions = new WeakMap();
+function showIntegratedGmail(draft, replaceExisting = false) {
+  if (!hasVerifiableDocumentIdentity({ documentNo: draft.documentNo, text: draft.sourceText })) {
+    return showIntegratedPreview('gmail', {
+      ...draft, rootFolder: '', archiveFolder: '', expectedArchiveName: '', browserFolder: ''
+    }, replaceExisting);
+  }
+  const rootFolder = selectedNativeFolder.replace(/[\\/]+$/, '');
+  const archiveFolder = rootFolder ? draft.archiveFolder : '';
+  const browserFolder = browserSourceId();
+  return showIntegratedPreview('gmail', { ...draft, rootFolder, archiveFolder, browserFolder }, replaceExisting);
+}
+
+async function registerGmailPreview(draft, sessionToken, reopen, expectedVersion) {
+  const result = await sendMessage({ type: 'REGISTER_GMAIL_DRAFT', draft, sessionToken, reopen, expectedVersion });
+  if (!result?.ok || !result.sessionToken || !Number.isSafeInteger(result.draftVersion)) throw new Error(result?.error || '無法建立 Gmail 工作階段。');
+  return { sessionToken: result.sessionToken, draftVersion: result.draftVersion };
+}
+
+async function registerAnnouncementPreview(dialog, draft) {
+  const sessionToken = crypto.randomUUID();
+  const result = await sendMessage({ type: 'REGISTER_ANNOUNCEMENT_SESSION', sessionToken, documentNo: draft.documentNo, draft });
+  if (!result?.ok) throw new Error(result?.error || '無法建立公告工作階段。');
+  gmailSessions.set(dialog, { sessionToken });
+  return sessionToken;
+}
+
+function showIntegratedPreview(kind, draft, replaceExisting) {
+  const previous = previewOpenQueues.get(kind) || Promise.resolve();
+  const current = previous.then(() => openIntegratedPreview(kind, draft, replaceExisting));
+  previewOpenQueues.set(kind, current.catch(() => {}));
+  return current;
+}
+
+async function openIntegratedPreview(kind, draft, replaceExisting) {
+  const gmail = kind === 'gmail';
+  const prefix = kind.toUpperCase();
+  const origin = chrome.runtime.getURL('');
+  const id = 'tycg-' + kind + '-dialog';
+  const existing = document.getElementById(id);
   if (existing) {
-    if (replaceExisting && draft.html !== announcementSourceHtml &&
-        window.confirm('公告視窗已有先前的內容。要換成這份 HTML 嗎？\n先前在視窗內的修改會被取代。')) {
-      announcementSourceHtml = draft.html;
-      existing.querySelector('iframe').contentWindow.postMessage(
-        {type:'ANNOUNCEMENT_DRAFT',draft}, chrome.runtime.getURL(''));
+    const previous = previewDrafts.get(existing);
+    const different = previous.documentNo !== draft.documentNo || previous.title !== draft.title ||
+      (!draft.documentNo && (previous.sourceText || draft.sourceText
+        ? previous.sourceText !== draft.sourceText
+        : previous.html !== draft.html));
+    let replace = false;
+    if (different) {
+      const target = gmail ? '寄送' : '公告';
+      replace = window.confirm('已切換公文。要以新公文取代先前的' + target + '內容嗎？');
+      if (!replace) return;
+    } else if (replaceExisting && draft.html !== previous.html) {
+      replace = window.confirm('預覽視窗已有先前的內容。要換成這份 HTML 嗎？\n先前在視窗內的修改會被取代。');
     }
-    existing.querySelector('iframe').contentWindow.postMessage(
-      {type:'ANNOUNCEMENT_REOPENED', documentNo:draft.documentNo, rootFolder:draft.rootFolder, archiveFolder:draft.archiveFolder}, chrome.runtime.getURL(''));
+    const frame = existing.querySelector('iframe');
+    if (gmail) {
+      const next = replace ? draft : { ...draft, html: previous.html, sourceText: previous.sourceText };
+      const { sessionToken, draftVersion } = gmailSessions.get(existing);
+      let session;
+      try {
+        session = await registerGmailPreview(next, sessionToken, !replace, replace ? undefined : draftVersion);
+      } catch (error) {
+        if (!/^Gmail 工作階段已(?:失效|逾期)。?$/.test(error.message)) throw error;
+        existing.close?.();
+        existing.remove?.();
+        return createIntegratedPreview(kind, next);
+      }
+      if (session.draftVersion < gmailSessions.get(existing).draftVersion) return;
+      gmailSessions.set(existing, session);
+      previewDrafts.set(existing, next);
+      frame.contentWindow.postMessage({ type: replace ? 'GMAIL_DRAFT' : 'GMAIL_REOPENED', sessionToken }, origin);
+    } else {
+      const next = replace ? draft : { ...previous, rootFolder: draft.rootFolder,
+        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder };
+      const sessionToken = await registerAnnouncementPreview(existing, next);
+      previewDrafts.set(existing, next);
+      frame.contentWindow.postMessage({ type: replace ? 'ANNOUNCEMENT_DRAFT' : 'ANNOUNCEMENT_REOPENED', sessionToken }, origin);
+    }
     existing.showModal();
     return;
   }
-  announcementSourceHtml = draft.html;
+  return createIntegratedPreview(kind, draft);
+}
+
+async function createIntegratedPreview(kind, draft) {
+  const gmail = kind === 'gmail';
+  const prefix = kind.toUpperCase();
+  const origin = chrome.runtime.getURL('');
+  const id = 'tycg-' + kind + '-dialog';
   const dialog = document.createElement('dialog');
-  dialog.id = 'tycg-announcement-dialog';
-  dialog.setAttribute('aria-labelledby', 'tycg-announcement-heading');
+  if (gmail) {
+    gmailSessions.set(dialog, await registerGmailPreview(draft));
+    window.addEventListener('pagehide', () => {
+      const { sessionToken } = gmailSessions.get(dialog);
+      sendMessage({ type: 'CLEAR_GMAIL_DRAFT', sessionToken }).catch(() => {});
+    });
+  }
+  if (!gmail) await registerAnnouncementPreview(dialog, draft);
+  dialog.id = id;
+  previewDrafts.set(dialog, draft);
+  dialog.setAttribute('aria-labelledby', 'tycg-' + kind + '-heading');
   const header = document.createElement('header');
   const heading = document.createElement('h2');
-  heading.id = 'tycg-announcement-heading';
-  heading.textContent = '公文小助手 · 桃園公告';
+  heading.id = 'tycg-' + kind + '-heading';
+  heading.textContent = gmail ? '公文小助手 · 寄送 Gmail' : '公文小助手 · 桃園公告';
   const close = document.createElement('button');
   close.type = 'button'; close.textContent = '關閉';
   close.addEventListener('click', () => dialog.close());
   header.append(heading,close);
   const frame = document.createElement('iframe');
-  frame.title = '學校公告填寫';
-  frame.src = chrome.runtime.getURL('src/announcement.html?embedded=1');
+  frame.title = gmail ? 'Gmail 寄送預覽' : '學校公告填寫';
+  frame.src = chrome.runtime.getURL('src/' + kind + '.html?embedded=1');
   frame.addEventListener('load', () => frame.contentWindow.postMessage(
-    {type:'ANNOUNCEMENT_DRAFT',draft}, chrome.runtime.getURL('')
+    { type: prefix + '_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken },
+    origin
   ), {once:true});
-  if (!announcementBridgeBound) {
-    announcementBridgeBound = true;
-    window.addEventListener('message', event => {
-      const currentDialog = document.getElementById('tycg-announcement-dialog');
-      const currentFrame = currentDialog?.querySelector('iframe');
-      if (!currentDialog || !currentFrame || event.source !== currentFrame.contentWindow) return;
-      if (event.data?.type === 'ANNOUNCEMENT_POST_FILE') {
-        currentDialog.close();
-        setStatus('校網公告已發佈，正在接續一鍵簽辦…');
-        // Filing drives the same editor page as the attachment download.
-        announcementDownload.then(() => runOneClickFiling());
-      } else if (event.data?.type === 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS') {
-        announcementDownload = (async () => {
-          let result;
-          try {
-            if (collectDocumentData().documentNo !== event.data.documentNo) {
-              result = { ok: false, text: '目前頁面的公文與這則公告不同，沒有下載附件。請重新整理頁面後再開啟公告。' };
-            } else {
-              result = await runArchiveAction(event.data.mode === 'attachments' ? 'attachments' : 'all', { forAnnouncement: true });
-            }
-          } catch (error) { result = { ok: false, text: `附件下載失敗：${error.message}` }; }
-          currentFrame.contentWindow.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ...result }, chrome.runtime.getURL(''));
-        })();
-      } else if (event.data?.type === 'ANNOUNCEMENT_LIST_BROWSER_FILES') {
-        (async () => {
-          const files = [];
-          try {
-            if (selectedDirectoryHandle) {
-              const data = collectDocumentData();
-              let sub = await findBrowserArchiveFolder(data);
-              if (!sub) try { sub = await selectedDirectoryHandle.getDirectoryHandle(buildArchiveFolderName(data)); } catch {}
-              if (sub) {
-                for await (const [name, handle] of sub.entries()) {
-                  if (handle.kind !== 'file') continue;
-                  const f = await handle.getFile();
-                  const extMatch = name.match(/(\.[A-Za-z0-9]+)$/);
-                  files.push({ name, size: f.size, ext: extMatch ? extMatch[1].toLowerCase() : '' });
-                }
-              }
-            }
-          } catch {}
-          currentFrame.contentWindow.postMessage({ type: 'ANNOUNCEMENT_BROWSER_FILES', requestId: event.data.requestId, files }, chrome.runtime.getURL(''));
-        })();
-      } else if (event.data?.type === 'ANNOUNCEMENT_READ_BROWSER_FILE') {
-        (async () => {
-          let payload = { ok: false, error: '找不到檔案' };
-          try {
-            if (selectedDirectoryHandle && event.data.filename) {
-              const data = collectDocumentData();
-              let sub = await findBrowserArchiveFolder(data);
-              if (!sub) try { sub = await selectedDirectoryHandle.getDirectoryHandle(buildArchiveFolderName(data)); } catch {}
-              if (sub) {
-                const fh = await sub.getFileHandle(event.data.filename);
-                const file = await fh.getFile();
-                payload = { ok: true, name: file.name, buffer: await file.arrayBuffer(), mime: file.type || '' };
-              }
-            }
-          } catch (err) { payload = { ok: false, error: err.message }; }
-          currentFrame.contentWindow.postMessage({ type: 'ANNOUNCEMENT_BROWSER_FILE_DATA', requestId: event.data.requestId, ...payload }, chrome.runtime.getURL(''));
-        })();
-      }
-    });
-  }
+  bindPreviewBridge(dialog, frame, prefix, origin);
   dialog.append(header,frame);
   // Retain unfinished fields when closing and reopening from the helper.
   document.documentElement.append(dialog);
   dialog.showModal();
+}
+
+async function browserArchiveFiles(data, filename, expectedSubFolder) {
+  const checkFilename = name => {
+    if (typeof name !== 'string' || !name || name.length > 255 ||
+        /[<>:"\/\\|?*\x00-\x1f\x7f-\x9f]|\.\.|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+      throw new Error('檔名不安全。');
+    }
+    return name;
+  };
+  if (!hasVerifiableDocumentIdentity(data)) {
+    if (filename !== undefined) throw new Error("缺少公文識別資料，請手動選擇附件。");
+    return { files: [] };
+  }
+  let sub;
+  if (filename !== undefined) {
+    checkFilename(filename);
+    checkFilename(expectedSubFolder);
+    if (!/^\d{7}-/.test(expectedSubFolder) ||
+        archiveFolderTail(expectedSubFolder) !== archiveFolderTail(buildArchiveFolderName(data))) {
+      throw new Error('附件子目錄與公文不符。');
+    }
+    sub = await selectedDirectoryHandle.getDirectoryHandle(expectedSubFolder);
+    if (sub.name !== expectedSubFolder) throw new Error('附件子目錄已變更。');
+    const handle = await sub.getFileHandle(filename);
+    const file = await handle.getFile();
+    return { ok: true, name: file.name, buffer: await file.arrayBuffer(), mime: file.type || '' };
+  }
+  if (!selectedDirectoryHandle) return { files: [] };
+  sub = await findBrowserArchiveFolder(data) ||
+    await selectedDirectoryHandle.getDirectoryHandle(buildArchiveFolderName(data)).catch(error => {
+      if (error.name === 'NotFoundError') return null;
+      throw error;
+    });
+  if (!sub) return { files: [] };
+  const files = [];
+  for await (const [name, handle] of sub.entries()) {
+    if (handle.kind !== 'file') continue;
+    const file = await handle.getFile();
+    files.push({ name, size: file.size, ext: name.match(/\.[^.]+$/)?.[0].toLowerCase() || '' });
+  }
+  return { files, folderName: sub.name };
+}
+
+function bindPreviewBridge(dialog, frame, prefix, origin) {
+  let download = Promise.resolve();
+  const gmail = prefix === 'GMAIL';
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type !== prefix + '_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
+        !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
+    const { action, documentNo, payload } = message;
+    if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
+        !(action === 'POST_FILE' && !gmail)) return;
+    const reply = (_, result) => sendResponse(result);
+    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder)
+      .catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  });
+
+  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder) {
+    const matches = data => {
+      const current = previewDrafts.get(dialog);
+      return typeof documentNo === 'string' && current.documentNo === documentNo &&
+        data.documentNo === documentNo && current.title === data.subject &&
+        (documentNo || (current.sourceText
+          ? current.sourceText === data.text
+          : current.html === buildAccessibleFragment(data)));
+    };
+    if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
+      const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
+      if (!matches(collectDocumentData())) {
+        changed();
+        return reply(null, { ok: false });
+      }
+      dialog.close();
+      setStatus('校網公告已發佈，正在接續一鍵簽辦…');
+      const expectedDraft = previewDrafts.get(dialog);
+      download.then(() => previewDrafts.get(dialog) === expectedDraft && matches(collectDocumentData()) ? runOneClickFiling() : changed());
+      reply(null, { ok: true });
+      return;
+    }
+    const reading = type === prefix + '_READ_BROWSER_FILE';
+    const listing = type === prefix + '_LIST_BROWSER_FILES';
+    if (!listing && !reading && type !== prefix + '_DOWNLOAD_ATTACHMENTS') return;
+
+    const data = collectDocumentData();
+    if (!hasVerifiableDocumentIdentity(data)) {
+      const message = '缺少公文文號或有效內文，請手動選擇附件。';
+      if (listing) return reply('_BROWSER_FILES', { files: [] });
+      if (reading) return reply('_BROWSER_FILE_DATA', { ok: false, error: message });
+      return reply('_DOWNLOAD_DONE', { ok: false, text: message });
+    }
+
+    if (reading || listing) {
+      const suffix = reading ? '_BROWSER_FILE_DATA' : '_BROWSER_FILES';
+      try {
+        if (gmail && listing) await archiveDownload;
+        const data = collectDocumentData();
+        if (!matches(data)) throw new Error('目前頁面的公文已變更。');
+        if (gmail && attachmentDownloadRunning) throw new Error('公文附件仍在下載中，請稍後重新掃描。');
+        if (reading && !filename) throw new Error('缺少檔名。');
+        const source = previewDrafts.get(dialog);
+        const checkSource = () => {
+          if (!source || source !== previewDrafts.get(dialog) ||
+              source.browserFolder !== (browserSources.get(selectedDirectoryHandle) || '')) {
+            throw new Error('瀏覽器資料夾已變更，請重新開啟預覽。');
+          }
+        };
+        checkSource();
+        const result = await browserArchiveFiles(data, reading ? filename : undefined, expectedSubFolder);
+        checkSource();
+        if (reading) {
+          const bytes = new Uint8Array(result.buffer);
+          if (gmail && bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
+          let binary = '';
+          for (let offset = 0; offset < bytes.length; offset += 32768) {
+            binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+          }
+          return reply(suffix, { ok: true, name: result.name, size: bytes.length, mime: result.mime, base64: btoa(binary) });
+        }
+        reply(suffix, result);
+      } catch (error) {
+        reply(suffix, reading ? { ok: false, error: error.message } : { files: [], error: error.message });
+      }
+      return;
+    }
+    download = (async () => {
+      try {
+        if (!matches(collectDocumentData())) throw new Error('目前頁面的公文已變更，請重新開啟預覽。');
+        const result = await runArchiveAction(mode === 'attachments' ? 'attachments' : 'all', { forAnnouncement: true, matches });
+        reply('_DOWNLOAD_DONE', result);
+      } catch (error) { reply('_DOWNLOAD_DONE', { ok: false, text: '附件下載失敗：' + error.message }); }
+    })();
+  }
 }
 
 async function openMonicaChatWithDocument() {
@@ -963,7 +1179,7 @@ async function openMonicaChatWithDocument() {
     const documentData = collectDocumentData();
     const prompt = buildMonicaPrompt(documentData);
     copied = await copyText(prompt);
-    result = await sendMessage({ type: "OPEN_MONICA_CHAT", payload:{prompt,subject:documentData.subject} });
+    result = await sendMessage({ type: "OPEN_MONICA_CHAT", payload:{prompt,subject:documentData.subject,sourceData:documentData} });
   } catch (error) {
     setStatus(`Monica 開啟失敗：${error.message}`);
     return;
@@ -1941,7 +2157,7 @@ function parseAttachmentNames(text) {
   const names = new Set();
   const attachmentBlock = firstMatch(text, [/附件\s*[：:]\s*([\s\S]*?)(?=\n\s*(主旨|說明)\s*[：:]|$)/]);
   const source = (attachmentBlock || text).replace(/\s+/g, "");
-  const fileMatches = source.matchAll(/[A-Za-z0-9_-]+(?:ATTACH|附件)?[A-Za-z0-9_-]*\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|jpe?g|png|gif|webp)/gi);
+  const fileMatches = source.matchAll(/[A-Za-z0-9_-]+(?:ATTACH|附件)?[A-Za-z0-9_-]*\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|jpe?g|png|gif|webp|txt|csv)/gi);
 
   for (const match of fileMatches) {
     names.add(match[0]);

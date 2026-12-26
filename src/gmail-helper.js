@@ -1,0 +1,245 @@
+var GmailHelper = (() => {
+  const controls = /[\x00-\x1f\x7f-\x9f]/;
+  const maxBytes = 25 * 1024 * 1024;
+
+  function validateEmail(email) {
+    if (typeof email !== 'string' || email.length > 254 || controls.test(email)) return false;
+    const [local, domain, extra] = email.split('@');
+    if (!domain || extra !== undefined || local.length > 64 ||
+        !/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i.test(local)) return false;
+    const labels = domain.split('.');
+    return labels.length > 1 && !/^\d+$/.test(labels.at(-1)) &&
+      labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+  }
+
+  function normalizeExpectedGmailAccount(raw) {
+    if (typeof raw === 'string' && !raw.trim()) return '';
+    if (typeof raw === 'string' && !/[\s\x00-\x1f\x7f]/.test(raw)) {
+      if (validateEmail(raw)) return raw.toLowerCase();
+      const domain = raw.replace(/^@/, '');
+      if (validateEmail('x@' + domain)) return '@' + domain.toLowerCase();
+    }
+    throw new Error('請輸入有效的預期 Gmail 信箱或網域。');
+  }
+
+  function matchesExpectedGmailAccount(actualEmail, expectedRule) {
+    if (!expectedRule) return true;
+    if (!validateEmail(actualEmail)) return false;
+    const actual = actualEmail.toLowerCase();
+    return expectedRule.startsWith('@') ? actual.split('@')[1] === expectedRule.slice(1) : actual === expectedRule;
+  }
+
+  function parseAdhocEmails(input) {
+    if (typeof input !== 'string' || input.length > 128000) throw new Error('臨時收件人資料過長或格式錯誤。');
+    const emails = new Set();
+    for (const part of input.split(/[,;\r\n]/)) {
+      if (controls.test(part)) throw new Error('Email 含有控制字元。');
+      const email = part.trim().toLowerCase();
+      if (!email) continue;
+      if (!validateEmail(email)) throw new Error('請檢查臨時收件人 Email 格式。');
+      if (emails.has(email)) throw new Error('臨時收件人 Email 重複。');
+      emails.add(email);
+    }
+    return [...emails];
+  }
+
+  function cleanLabel(value, field) {
+    if (typeof value !== 'string' || value.length > 80 || controls.test(value)) {
+      throw new Error(field + '須為最多 80 字的文字，且不可含控制字元。');
+    }
+    return value.replace(/[<>\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  }
+
+  function parseRecipientsJson(rawText) {
+    if (typeof rawText !== 'string' || rawText.length > 1048576) throw new Error('名單 JSON 格式錯誤或過長。');
+    let data;
+    try { data = JSON.parse(rawText); } catch { throw new Error('無法解析名單 JSON。'); }
+    if (data?.version !== 1 || !Array.isArray(data.recipients)) throw new Error('名單須有 version 1 與 recipients 陣列。');
+    if (data.recipients.length > 500) throw new Error('名單最多 500 筆。');
+    return data.recipients.map((item, index) => {
+      if (!validateEmail(item?.email)) throw new Error('第 ' + (index + 1) + ' 筆 Email 格式錯誤。');
+      const recipient = { email: item.email.toLowerCase() };
+      for (const field of ['name', 'group']) {
+        if (item[field] !== undefined) recipient[field] = cleanLabel(item[field], field === 'name' ? '稱呼' : '群組');
+      }
+      return recipient;
+    });
+  }
+
+  function mergeRecipients(existingList, incomingList) {
+    const merged = new Map();
+    for (const item of [...existingList, ...incomingList]) {
+      const email = item.email.toLowerCase();
+      const recipient = merged.get(email) || { email };
+      for (const field of ['name', 'group']) if (item[field]) recipient[field] = item[field];
+      merged.set(email, recipient);
+    }
+    if (merged.size > 500) throw new Error('合併後名單超過 500 筆。');
+    return [...merged.values()];
+  }
+
+  function isInternalApprovalFile(name, mergedFilename) {
+    return typeof name === 'string' && (name.toLowerCase() === mergedFilename?.toLowerCase() ||
+      /_(?:批核|公假)\.pdf$/i.test(name));
+  }
+
+  function checkTotalAttachmentBytes(files) {
+    let total = 0;
+    for (const file of files) {
+      if (!Number.isSafeInteger(file?.size) || file.size < 0) throw new Error('附件大小格式錯誤。');
+      total += file.size;
+      if (total > maxBytes) throw new Error('附件合計不可超過 25 MB。');
+    }
+    return total;
+  }
+
+  function isDefaultGmailAttachment(file, mergedFilename) {
+    const name = file?.name;
+    return typeof name === 'string' && !isInternalApprovalFile(name, mergedFilename) &&
+      !/_舊版\d|本文原檔|無障礙\.html$|轉檔報告|_轉檔結果\.txt$|\.html?$/i.test(name) &&
+      /\.(?:pdf|od[stp]|docx?|xlsx?|pptx?|txt|csv|jpe?g|png|webp|gif|zip|rar|7z|rtf|bmp|tiff?|svg|mp[34]|wav|mov|xml)$/i.test(name);
+  }
+
+  function checkFilename(name) {
+    if (typeof name !== 'string' || !name || name.length > 255 || controls.test(name) ||
+        /[<>:"/\\|?*]|\.\.|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+      throw new Error('檔名不安全。');
+    }
+    return name;
+  }
+
+  function normalizeFolder(path) {
+    if (typeof path !== 'string' || controls.test(path)) throw new Error('存檔路徑格式錯誤。');
+    const absolute = path.replace(/\//g, '\\');
+    if (!/^[a-z]:\\/i.test(absolute) && !/^\\\\[^\\]+\\[^\\]+/.test(absolute)) {
+      throw new Error('請使用完整的公文存檔路徑。');
+    }
+    const folder = absolute.replace(/\\+$/, '');
+    const drive = /^[a-z]:\\/i.test(folder);
+    if (/^[a-z]:$/i.test(folder)) return folder;
+    if (!drive && !/^\\\\[^\\]+\\[^\\]+(?:\\|$)/.test(folder)) throw new Error('請使用完整的公文存檔路徑。');
+    const parts = folder.slice(drive ? 3 : 2).split(/\\+/);
+    parts.forEach(checkFilename);
+    return (drive ? folder.slice(0, 3) : '\\\\') + parts.join('\\');
+  }
+
+  function validateArchiveFolder(rootFolder, archiveFolder, approvedRoot, expectedArchiveName) {
+    const root = normalizeFolder(rootFolder);
+    const folder = normalizeFolder(archiveFolder);
+    if (root !== normalizeFolder(approvedRoot) || folder.slice(0, folder.lastIndexOf('\\')) !== root) {
+      throw new Error('公文存檔路徑與核准的根目錄不符。');
+    }
+    const tail = name => checkFilename(name).replace(/^\d{7}-/, '');
+    if (!tail(expectedArchiveName) || tail(folder.split('\\').pop()) !== tail(expectedArchiveName)) {
+      throw new Error('公文資料夾名稱不符。');
+    }
+    return folder;
+  }
+
+  function normalizeAndCheckFolderPath(folderPath, fileName) {
+    return normalizeFolder(folderPath) + '\\' + checkFilename(fileName);
+  }
+
+  function validateHelperListResponse(data, expectedArchiveFolder) {
+    if (data?.ok !== true || typeof data.folder !== 'string' || !Array.isArray(data.files)) {
+      throw new Error('本機助手資料夾回應格式錯誤。');
+    }
+    const expected = normalizeFolder(expectedArchiveFolder);
+    if (!data.folder && !data.files.length) return { folder: '', files: [] };
+    const folder = normalizeFolder(data.folder);
+    // The helper can reuse an older folder only for the same root, subject and document number.
+    const tail = value => value.replace(/\\\d{7}-([^\\]+)$/, '\\$1');
+    if (folder !== expected && !(/\\\d{7}-[^\\]+$/.test(folder) &&
+        /\\\d{7}-[^\\]+$/.test(expected) && tail(folder) === tail(expected))) {
+      throw new Error('本機助手回傳的資料夾與本次公文不符。');
+    }
+    const names = new Set();
+    for (const file of data.files) {
+      normalizeAndCheckFolderPath(folder, file?.name);
+      const ext = file.name.match(/\.[^.]+$/)?.[0].toLowerCase() || '';
+      if (!Number.isSafeInteger(file.size) || file.size < 0 || file.ext !== ext || names.has(file.name.toLowerCase())) {
+        throw new Error('本機助手附件清單格式錯誤。');
+      }
+      names.add(file.name.toLowerCase());
+    }
+    return { folder, files: data.files };
+  }
+
+  function validateHelperReadResponse(data, expectedFilename) {
+    const encoded = data?.base64;
+    if (data?.ok !== true || data.name !== checkFilename(expectedFilename) ||
+        !Number.isSafeInteger(data.size) || data.size < 0 || data.size > maxBytes ||
+        typeof encoded !== 'string' || encoded.length !== Math.ceil(data.size / 3) * 4 ||
+        /[^A-Za-z0-9+/=]/.test(encoded)) throw new Error('本機助手檔案回應格式錯誤。');
+    try {
+      const bytes = atob(encoded);
+      if (bytes.length !== data.size || btoa(bytes) !== encoded) throw new Error();
+    } catch { throw new Error('附件 Base64 資料錯誤。'); }
+    return { name: data.name, base64: encoded, size: data.size };
+  }
+
+  function validateAccountIndex(index) {
+    return ['number', 'string'].includes(typeof index) && /^\d+$/.test(String(index)) && Number.isSafeInteger(Number(index));
+  }
+
+  function defaultGmailUrl(url, path) {
+    if (typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== 'https://mail.google.com' || parsed.pathname !== path ||
+          parsed.username || parsed.password) return false;
+      const query = parsed.hash.indexOf('?');
+      for (const params of [parsed.searchParams, new URLSearchParams(query < 0 ? '' : parsed.hash.slice(query + 1))]) {
+        for (const [key, value] of params) {
+          const name = key.toLowerCase();
+          if (['email', 'user', 'account', 'delegated'].includes(name) ||
+              (['authuser', 'u'].includes(name) && value !== '0')) return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function isDefaultGmailTab(url) {
+    return defaultGmailUrl(url, '/mail/u/0/');
+  }
+
+  function isDefaultInboxAlias(url) {
+    return defaultGmailUrl(url, '/mail/');
+  }
+
+  function buildGmailComposeUrl() {
+    return 'https://mail.google.com/mail/u/0/#inbox?compose=new';
+  }
+
+  // Parse into an inert template and rebuild only supported formatting and safe links.
+  function sanitizeHtml(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const allowed = new Set('P BR H1 H2 H3 H4 H5 H6 UL OL LI STRONG B EM I U A TABLE CAPTION THEAD TBODY TFOOT TR TH TD BLOCKQUOTE DIV SPAN'.split(' '));
+    for (const el of template.content.querySelectorAll('*')) {
+      if (!allowed.has(el.tagName)) {
+        if (/^(SCRIPT|STYLE|IFRAME|OBJECT|SVG|MATH|TEMPLATE|FORM)$/.test(el.tagName)) el.remove();
+        else el.replaceWith(...el.childNodes);
+        continue;
+      }
+      const href = el.getAttribute('href');
+      for (const attr of [...el.attributes]) el.removeAttribute(attr.name);
+      if (el.tagName === 'A' && href) {
+        try {
+          const url = new URL(href);
+          if (['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) el.setAttribute('href', url.href);
+        } catch {}
+      }
+    }
+    return template.innerHTML;
+  }
+
+  return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
+    isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
+    checkFilename, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
+    validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = GmailHelper;
