@@ -30,11 +30,27 @@
     field.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
   }
 
+  function hasCopyField(row) {
+    const copy = /\bbcc\b|\bcc\b|副本/i;
+    const labels = 'label, [role="rowheader"], td, [role="button"], button';
+    const fields = 'input, textarea, [aria-label], [data-recipient-type], [title]';
+    return [...row.querySelectorAll(fields + ', ' + labels)]
+      .some(node => ['name', 'aria-label', 'title', 'data-recipient-type'].some(key =>
+        copy.test(node.getAttribute(key) || '')) ||
+        (node.matches(labels) && !node.closest(chipSelector) &&
+          !node.querySelector(chipSelector) && copy.test(node.textContent)));
+  }
+
   function toField(box) {
     const fields = [];
     for (const input of box.querySelectorAll(recipientSelector)) {
-      const row = input.closest(rowSelector) || input.parentElement;
-      if (!row || row === box) continue;
+      let row = input.closest(rowSelector) || input.parentElement;
+      if (row && hasCopyField(row)) {
+        row = input.parentElement;
+        while (row && row !== box && !hasCopyField(row) && row.parentElement !== box &&
+            !hasCopyField(row.parentElement)) row = row.parentElement;
+      }
+      if (!row || row === box || hasCopyField(row)) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
       const label = row.querySelector('label, [role="rowheader"], td:first-child')?.textContent || '';
@@ -46,7 +62,11 @@
     return fields.find(({ input }) => input.matches('input[peoplekit-id]')) || fields[0];
   }
 
-  function rejectCopyChip(chip, box) {
+  function rejectCopyChip(chip, box, toRow) {
+    const group = chip.closest(rowSelector) || chip.parentElement;
+    if (group && group !== box && hasCopyField(group) && !toRow?.contains(chip)) {
+      throw new Error('Gmail 收件人與副本欄位混用。');
+    }
     for (let node = chip; node; node = node.parentElement) {
       if (['data-recipient-type', 'name', 'aria-label'].some(key =>
         /\bbcc\b|\bcc\b|副本/i.test(node.getAttribute(key) || ''))) {
@@ -56,8 +76,7 @@
     }
   }
 
-  function toAddresses(row, box) {
-    for (const chip of row.querySelectorAll(chipSelector)) rejectCopyChip(chip, box);
+  function toAddresses(row) {
     return [...row.querySelectorAll(chipSelector)].map(chip =>
       ['email', 'data-email', 'data-hovercard-id'].map(key => chip.getAttribute(key)?.toLowerCase())
         .find(helper.validateEmail)).filter(Boolean);
@@ -87,7 +106,7 @@
         if (helper.validateEmail(email)) addresses.add(email.toLowerCase());
       }
     };
-    const account = page.title?.match(/(?:^|[-–—]\s*)([^\s<>()，,:;"]+@[a-z0-9.-]+)\s*[-–—]\s*Gmail\s*$/i);
+    const account = page.title?.match(/(?:^|\s[-–—]\s+)([^\s<>()，,:;"]+@[a-z0-9.-]+)\s+[-–—]\s+Gmail\s*$/i);
     if (account) collect(account[1]);
     const selector = '[aria-label*="Google Account" i], [aria-label*="Google 帳戶"], [data-ogsr-up]';
     for (const node of page.querySelectorAll(selector)) {
@@ -131,9 +150,16 @@
     for (const node of copy.querySelectorAll([bodySelector, subjectSelector, '.gmail_signature', fileSelector].join(', '))) {
       node.remove();
     }
+    for (const input of copy.querySelectorAll(recipientSelector)) {
+      const row = input.closest(rowSelector);
+      if (row && row !== copy) row.remove();
+      else input.remove();
+    }
+    for (const chip of copy.querySelectorAll(chipSelector)) chip.remove();
+    const drivePrompt = /Google 雲端硬碟|Google Drive|drive\.google\.com|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
     if ([...dialogs].some(dialog => dialog !== box &&
         !dialog.querySelector(subjectSelector) && !dialog.querySelector(bodySelector) &&
-        prompt.test(dialog.innerText || dialog.textContent)) ||
+        drivePrompt.test(dialog.innerText || dialog.textContent)) ||
         prompt.test(copy.textContent) ||
         driveLinksIn(box).some(link => !body.contains(link)) ||
         [...driveLinks(body)].some(([href, count]) => count > (originalLinks.get(href) ?? 0))) {
@@ -259,25 +285,21 @@
     }
     const expected = new Set();
     let subjectWritten = false;
-    let writtenBody;
-    const snapshotBody = () => JSON.stringify([
-      bodyContent(body).innerHTML,
-      [...body.querySelectorAll('.gmail_signature')].map(node => node.innerHTML)
-    ]);
+    let writtenBodyHtml;
     function checkDraftState(pendingInput, waiting = false) {
       checkTarget();
       const target = toField(box);
-      const actual = target ? toAddresses(target.row, box) : [];
+      const actual = target ? toAddresses(target.row) : [];
       const chips = [...box.querySelectorAll(chipSelector)].filter(chip =>
         !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'));
-      for (const chip of chips) rejectCopyChip(chip, box);
+      for (const chip of chips) rejectCopyChip(chip, box, target?.row);
       if (chips.length !== actual.length || actual.length > expected.size ||
           new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
           (!waiting && actual.length !== expected.size) ||
           hasResidue(pendingInput) ||
           subject.value !== (subjectWritten ? title : '') ||
-          (writtenBody === undefined ? hasBodyContent(body) :
-            !hasBodyContent(body) || snapshotBody() !== writtenBody)) {
+          (writtenBodyHtml === undefined ? hasBodyContent(body) :
+            !hasBodyContent(body) || body.innerHTML !== writtenBodyHtml)) {
         throw new Error('Gmail 草稿內容已變更，已中止帶入。');
       }
       return actual.length === expected.size;
@@ -316,7 +338,7 @@
     const signature = body.querySelector('.gmail_signature');
     if (signature) body.prepend(template.content);
     else body.replaceChildren(template.content);
-    writtenBody = snapshotBody();
+    writtenBodyHtml = body.innerHTML;
     const originalLinks = driveLinks(body);
     body.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     checkDraftState();
@@ -327,11 +349,12 @@
     }
     const transfer = new DataTransfer();
     for (const file of files) transfer.items.add(file);
-    const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
-      box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
     await ensureActive();
     checkDrive(page, box, body, originalLinks);
+    const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
+      box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
     if (input) {
+      if (!input.isConnected || !box.contains(input)) throw new Error('Gmail 附件欄位已移出撰寫視窗。');
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     } else {

@@ -3,8 +3,6 @@ const editor = $('preview-box');
 const status = $('status');
 const hint = $('attachments-hint');
 const gmailOrigin = 'https://mail.google.com/*';
-const pending = new Map();
-let parentOrigin = '';
 let draft;
 let archive = { files: [], folder: '', sourceKey: '' };
 let scanning = false;
@@ -155,17 +153,12 @@ $('fix-urls').onclick = () => {
 };
 
 function requestParent(type, payload = {}) {
-  const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(requestId);
-      reject(new Error('公文頁面回應逾時，請重新掃描附件。'));
-    }, type !== 'READ_BROWSER_FILE' ? 360000 : 15000);
-    pending.set(requestId, result => {
-      clearTimeout(timer);
-      resolve(result);
-    });
-    parent.postMessage({ type: 'GMAIL_' + type, requestId, documentNo: draft.documentNo, ...payload }, parentOrigin);
+    const timer = setTimeout(() => reject(new Error('公文頁面回應逾時，請重新掃描附件。')),
+      type === 'READ_BROWSER_FILE' ? 15000 : 360000);
+    chrome.runtime.sendMessage({
+      type: 'GMAIL_PARENT_BRIDGE', sessionToken, action: type, documentNo: draft.documentNo, payload
+    }).then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
@@ -185,11 +178,6 @@ window.addEventListener('message', async event => {
   if (event.source !== parent || parent === window || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
-  if (['GMAIL_BROWSER_FILES', 'GMAIL_BROWSER_FILE_DATA', 'GMAIL_DOWNLOAD_DONE'].includes(data.type)) {
-    pending.get(data.requestId)?.(data);
-    pending.delete(data.requestId);
-    return;
-  }
   if (!['GMAIL_DRAFT', 'GMAIL_REOPENED'].includes(data.type) ||
       typeof data.sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(data.sessionToken) ||
       (sessionToken && sessionToken !== data.sessionToken)) return;
@@ -211,7 +199,6 @@ window.addEventListener('message', async event => {
     sessionToken = data.sessionToken;
     sessionExpiresAt = session.expiresAt;
     sessionOrigin = session.origin;
-    parentOrigin = session.origin;
     const current = pending?.draft ?? draft;
     const reopen = session.reopen === true &&
       current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
@@ -350,10 +337,10 @@ async function readArchiveFile(file, folder) {
     return result;
   }
   const data = await requestParent('READ_BROWSER_FILE', { filename: GmailHelper.checkFilename(file.name) });
-  if (current !== draft || data.ok !== true || data.name !== file.name || !(data.buffer instanceof ArrayBuffer) || data.buffer.byteLength !== file.size) {
+  if (current !== draft || data.ok !== true || data.name !== file.name || data.size !== file.size) {
     throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
   }
-  return encodeFile(new File([data.buffer], file.name));
+  return GmailHelper.validateHelperReadResponse(data, file.name);
 }
 
 async function encodeFile(file) {
@@ -455,13 +442,19 @@ async function checkGmailTab(tabId) {
 
 $('compose').onclick = async () => {
   if (composing) return;
+  const selectedFolder = archive.folder;
+  const selectedSourceKey = archive.sourceKey;
   composing = true;
+  $('rescan').disabled = true;
   accountChanged = false;
   $('compose').disabled = true;
   const read = sessionRead;
   const expired = '草稿已逾期或清除，請重新開啟公文。';
   const updated = '草稿已更新，請重新確認後再帶入 Gmail。';
   function checkDraft() {
+    if (archive.folder !== selectedFolder || archive.sourceKey !== selectedSourceKey) {
+      throw new Error('附件來源已變更，請重新掃描。');
+    }
     if (accountChanged) throw new Error('預期寄件帳號設定已變更，請重新確認後再帶入。');
     if (expectedAccount === undefined) throw new Error('尚未載入 Gmail 帳號設定。');
     if (!sessionToken || !(sessionExpiresAt > Date.now())) throw new Error(expired);
@@ -509,7 +502,7 @@ $('compose').onclick = async () => {
     checkDraft();
     const attachments = [];
     for (const file of files) {
-      attachments.push(await readArchiveFile(file, archive.folder));
+      attachments.push(await readArchiveFile(file, selectedFolder));
       checkDraft();
     }
     for (const file of manual) {
@@ -538,6 +531,7 @@ $('compose').onclick = async () => {
   } finally {
     activeComposeTabId = activeComposeId = undefined;
     composing = false;
+    $('rescan').disabled = scanning;
     $('compose').disabled = false;
     const next = queuedDraft || queuedReopen;
     const reopen = !queuedDraft;

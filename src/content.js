@@ -1038,12 +1038,29 @@ async function browserArchiveFiles(data, filename) {
 function bindPreviewBridge(dialog, frame, prefix, origin) {
   let download = Promise.resolve();
   const gmail = prefix === 'GMAIL';
-  window.addEventListener('message', async event => {
-    if (event.source !== frame.contentWindow || event.origin !== origin.replace(/\/$/, '')) return;
-    const { type, requestId, filename, documentNo, mode } = event.data || {};
-    const reply = (suffix, payload) => frame.contentWindow.postMessage({
-      type: prefix + suffix, requestId, documentNo, ...payload
-    }, origin);
+  if (gmail) {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (message?.type !== 'GMAIL_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
+          !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
+      const { action, documentNo, payload } = message;
+      if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action)) return;
+      const reply = (_, result) => sendResponse(result);
+      handle('GMAIL_' + action, documentNo, payload?.filename, payload?.mode, reply)
+        .catch(error => sendResponse({ ok: false, error: error.message }));
+      return true;
+    });
+  } else {
+    window.addEventListener('message', event => {
+      if (event.source !== frame.contentWindow || event.origin !== origin.replace(/\/$/, '')) return;
+      const { type, requestId, filename, documentNo, mode } = event.data || {};
+      const reply = (suffix, payload) => frame.contentWindow.postMessage({
+        type: prefix + suffix, requestId, documentNo, ...payload
+      }, origin);
+      return handle(type, documentNo, filename, mode, reply);
+    });
+  }
+
+  async function handle(type, documentNo, filename, mode, reply) {
     const matches = data => {
       const current = previewDrafts.get(dialog);
       return typeof documentNo === 'string' && current.documentNo === documentNo &&
@@ -1090,6 +1107,15 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         checkSource();
         const result = await browserArchiveFiles(data, reading ? filename : undefined);
         checkSource();
+        if (gmail && reading) {
+          const bytes = new Uint8Array(result.buffer);
+          if (bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
+          let binary = '';
+          for (let offset = 0; offset < bytes.length; offset += 32768) {
+            binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+          }
+          return reply(suffix, { ok: true, name: result.name, size: bytes.length, base64: btoa(binary) });
+        }
         reply(suffix, result);
       } catch (error) {
         reply(suffix, reading ? { ok: false, error: error.message } : { files: [], error: error.message });
@@ -1103,7 +1129,7 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         reply('_DOWNLOAD_DONE', result);
       } catch (error) { reply('_DOWNLOAD_DONE', { ok: false, text: '附件下載失敗：' + error.message }); }
     })();
-  });
+  }
 }
 
 async function openMonicaChatWithDocument() {

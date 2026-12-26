@@ -19,7 +19,7 @@ var GmailHelper = (() => {
       const domain = raw.replace(/^@/, '');
       if (validateEmail('x@' + domain)) return '@' + domain.toLowerCase();
     }
-    throw new Error('????? Gmail ????????');
+    throw new Error('請輸入有效的預期 Gmail 信箱或網域。');
   }
 
   function matchesExpectedGmailAccount(actualEmail, expectedRule) {
@@ -110,7 +110,11 @@ var GmailHelper = (() => {
 
   function normalizeFolder(path) {
     if (typeof path !== 'string' || controls.test(path)) throw new Error('存檔路徑格式錯誤。');
-    const folder = path.replace(/\//g, '\\').replace(/\\+$/, '');
+    const absolute = path.replace(/\//g, '\\');
+    if (!/^[a-z]:\\/i.test(absolute) && !/^\\\\[^\\]+\\[^\\]+/.test(absolute)) {
+      throw new Error('請使用完整的公文存檔路徑。');
+    }
+    const folder = absolute.replace(/\\+$/, '');
     const drive = /^[a-z]:\\/i.test(folder);
     if (/^[a-z]:$/i.test(folder)) return folder;
     if (!drive && !/^\\\\[^\\]+\\[^\\]+(?:\\|$)/.test(folder)) throw new Error('請使用完整的公文存檔路徑。');
