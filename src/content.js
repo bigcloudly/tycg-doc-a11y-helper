@@ -1083,6 +1083,7 @@ async function browserArchiveFiles(data, filename, expectedSubFolder) {
 function bindPreviewBridge(dialog, frame, prefix, origin) {
   let download = Promise.resolve();
   const gmail = prefix === 'GMAIL';
+  const CHUNK_RAW_BYTES = 12 * 1024 * 1024;
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type !== prefix + '_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
         !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
@@ -1090,12 +1091,12 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
     if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
         action !== 'POST_FILE') return;
     const reply = (_, result) => sendResponse(result);
-    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder)
+    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder, payload)
       .catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   });
 
-  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder) {
+  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder, payload) {
     const matches = data => {
       const current = previewDrafts.get(dialog);
       return typeof documentNo === 'string' && current.documentNo === documentNo &&
@@ -1106,14 +1107,16 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
     };
     if (type === prefix + '_POST_FILE') {
       const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
-      if (!matches(collectDocumentData())) {
+      const validVersion = () => !gmail || (Number.isSafeInteger(payload?.expectedVersion) &&
+        gmailSessions.get(dialog)?.draftVersion === payload.expectedVersion);
+      if (!validVersion() || !matches(collectDocumentData())) {
         changed();
         return reply(null, { ok: false });
       }
       const expectedDraft = previewDrafts.get(dialog);
       dialog.close();
       setStatus(gmail ? 'Gmail 已寄出，正在接續一鍵簽辦…' : '校網公告已發佈，正在接續一鍵簽辦…');
-      download.then(() => previewDrafts.get(dialog) === expectedDraft && matches(collectDocumentData()) ? runOneClickFiling() : changed());
+      download.then(() => previewDrafts.get(dialog) === expectedDraft && validVersion() && matches(collectDocumentData()) ? runOneClickFiling() : changed());
       reply(null, { ok: true });
       return;
     }
@@ -1148,13 +1151,21 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         const result = await browserArchiveFiles(data, reading ? filename : undefined, expectedSubFolder);
         checkSource();
         if (reading) {
-          const bytes = new Uint8Array(result.buffer);
-          if (gmail && bytes.length > 50 * 1024 * 1024) throw new Error('單一附件不可超過 50 MB。');
+          const full = new Uint8Array(result.buffer);
+          if (gmail && full.length > 50 * 1024 * 1024) throw new Error('單一附件不可超過 50 MB。');
+          const offset = gmail ? payload?.offset ?? 0 : 0;
+          const chunkBytes = gmail ? payload?.chunkBytes ?? CHUNK_RAW_BYTES : full.length;
+          if (gmail && (!Number.isSafeInteger(offset) || offset < 0 || offset > full.length ||
+              !Number.isSafeInteger(chunkBytes) || chunkBytes < 1 || chunkBytes > CHUNK_RAW_BYTES)) {
+            throw new Error('附件分段範圍錯誤。');
+          }
+          const bytes = full.subarray(offset, offset + chunkBytes);
           let binary = '';
           for (let offset = 0; offset < bytes.length; offset += 32768) {
             binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
           }
-          return reply(suffix, { ok: true, name: result.name, size: bytes.length, mime: result.mime, base64: btoa(binary) });
+          return reply(suffix, { ok: true, name: result.name, size: full.length, mime: result.mime, base64: btoa(binary),
+            ...(gmail && { offset, chunkSize: bytes.length, done: offset + bytes.length >= full.length }) });
         }
         reply(suffix, result);
       } catch (error) {

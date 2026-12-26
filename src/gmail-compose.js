@@ -202,6 +202,60 @@
     });
   }
 
+  const CHUNK_RAW_BYTES = 12 * 1024 * 1024;
+  const chunkLimit = CHUNK_RAW_BYTES / 3 * 4;
+  const pendingChunks = new Map();
+
+  function clearChunks(id) {
+    if (!pendingChunks.has(id)) return;
+    clearTimeout(pendingChunks.get(id).timer);
+    pendingChunks.delete(id);
+  }
+
+  function storeChunk({ composeId, index, chunkIndex, totalChunks, data, accountIndex }) {
+    if (typeof composeId !== 'string' || !composeId || composeId.length > 128 ||
+        !Number.isSafeInteger(index) || index < 0 || index >= 1024 ||
+        !Number.isSafeInteger(totalChunks) || totalChunks < 1 || totalChunks > 5 ||
+        !Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= totalChunks ||
+        typeof data !== 'string' || data.length > chunkLimit ||
+        (chunkIndex < totalChunks - 1 && data.length !== chunkLimit)) {
+      throw new Error('Gmail 附件分段格式錯誤。');
+    }
+    let batch = pendingChunks.get(composeId);
+    if (!batch) {
+      if (pendingChunks.size) throw new Error('Gmail 正在接收其他附件。');
+      batch = { accountIndex, files: new Map(), length: 0 };
+      pendingChunks.set(composeId, batch);
+    }
+    const file = batch.files.get(index) ?? { totalChunks, parts: [] };
+    if (batch.accountIndex !== accountIndex || file.totalChunks !== totalChunks ||
+        chunkIndex !== file.parts.length || batch.length + data.length > 70 * 1024 * 1024) {
+      throw new Error('Gmail 附件分段順序或大小錯誤。');
+    }
+    batch.files.set(index, file);
+    file.parts.push(data);
+    batch.length += data.length;
+    clearTimeout(batch.timer);
+    batch.timer = setTimeout(() => clearChunks(composeId), 60000);
+  }
+
+  function restoreAttachments(payload) {
+    const batch = pendingChunks.get(payload.composeId);
+    clearChunks(payload.composeId);
+    const files = payload.attachments.map((item, index) => {
+      if (!item.chunked) return item;
+      const file = batch?.files.get(index);
+      if (!file || batch.accountIndex !== payload.accountIndex || file.totalChunks !== item.totalChunks ||
+          file.parts.length !== item.totalChunks || item.base64 !== undefined) {
+        throw new Error('Gmail 附件分段不完整。');
+      }
+      batch.files.delete(index);
+      return { ...item, base64: file.parts.join('') };
+    });
+    if (batch?.files.size) throw new Error('Gmail 附件分段不符。');
+    return files;
+  }
+
   async function compose(payload, page = document, operation = {}) {
     const { sessionToken, draftVersion } = payload;
     const rule = helper.normalizeExpectedGmailAccount(payload.expectedAccount ?? '');
@@ -225,10 +279,12 @@
       check();
     }
     const checkPage = () => checkAccount(page, null, rule, accountIndex);
-    const { recipients, title, html, attachments, newTab } = payload;
+    const { recipients, title, html, newTab } = payload;
+    if (!Array.isArray(payload.attachments)) throw new Error('Gmail 草稿資料格式錯誤。');
+    const attachments = restoreAttachments(payload);
     if (!Array.isArray(recipients) || !recipients.length || !recipients.every(helper.validateEmail) ||
         typeof title !== 'string' || !title.trim() || /[\x00-\x1f\x7f]/.test(title) ||
-        typeof html !== 'string' || !Array.isArray(attachments)) throw new Error('Gmail 草稿資料格式錯誤。');
+        typeof html !== 'string') throw new Error('Gmail 草稿資料格式錯誤。');
     helper.checkSendSize(attachments, maxBytes, sendMode, rule);
     await ensureActive(checkPage);
     const template = page.createElement('template');
@@ -378,7 +434,7 @@
     const button = auto ? sendButton(box) : null;
     if (auto && !button) throw new Error('無法確認唯一可用的傳送按鈕，請手動確認。');
     if (auto || payload.composeId) {
-      return watchSend(page, box, operation, payload, accountIndex, button);
+      return watchSend(page, box, operation, payload, accountIndex, button, subject);
     }
     return { sent: false };
   }
@@ -400,17 +456,25 @@
     return matches.length === 1 ? matches[0] : null;
   }
 
-  function watchSend(page, box, operation, payload, accountIndex, button) {
+  function watchSend(page, box, operation, payload, accountIndex, button, subject) {
     const selector = '[role="alert"], [role="status"], [aria-live], [role="alertdialog"], [role="dialog"]';
     const sent = /^(?:郵件已傳送|Message sent)(?:[。.!\s]|$)/i;
     const failure = /撤銷傳送|Sending undone|已捨棄草稿|Draft discarded|傳送失敗|寄送失敗|請輸入有效的收件人|invalid recipient|valid recipient|failed to send|could not send|message not sent|error|錯誤|Google Drive|雲端硬碟|分享權限|共用權限|share with|access permission/i;
     const notices = () => [...page.querySelectorAll(selector)].filter(node =>
       node !== box && !box.contains(node) && !node.contains?.(box) && visible(node));
     const text = node => (node.innerText || node.textContent || '').trim();
+    const undoSelector = '#link_undo, [role="button"], [role="link"], button, a';
+    const isUndo = node => node.id === 'link_undo' ||
+      [text(node), node.getAttribute('aria-label'), node.getAttribute('data-tooltip')]
+        .some(label => /^(?:復原|撤銷|Undo)$/i.test(label?.trim()));
+    const closeSelector = '[aria-label*="儲存並關閉"], [aria-label*="Save & close" i], ' +
+      '[aria-label*="捨棄草稿"], [aria-label*="Discard draft" i]';
     const previous = new Map();
     let deadline = Date.now() + 6 * 60 * 60 * 1000;
     let started = false;
     let confirmedAt;
+    let undoSeen = false;
+    let disconnected = false;
     let timer;
     let finished = false;
     const result = new Promise((resolve, reject) => {
@@ -427,19 +491,19 @@
       }
       operation.cancel = () => finish(new Error('已中止 Gmail 寄送確認。'));
       function undo(event) {
-        const target = event.target.closest?.('[role="button"], button, a');
-        if (started && target && /撤銷|Undo/i.test(text(target) + ' ' + target.getAttribute('aria-label'))) {
-          operation.cancel();
-        }
+        const target = event.target.closest?.(undoSelector);
+        if (started && target && isUndo(target)) operation.cancel();
       }
       function start() {
         if (started) return;
+        if (!box.isConnected) return operation.cancel();
         started = true;
         deadline = Date.now() + 15000;
         for (const node of notices()) previous.set(node, text(node));
         poll();
       }
       function click(event) {
+        if (event.target.closest?.(closeSelector)) return operation.cancel();
         if (sendButton(box)?.contains(event.target)) start();
       }
       function keydown(event) {
@@ -449,10 +513,16 @@
         if (finished) return;
         if (operation.aborted || !helper.isGmailTabForAccount(location.href, accountIndex)) return operation.cancel();
         if (Date.now() >= deadline) return finish(new Error('無法確認 Gmail 已寄出，請檢查寄件備份。'));
-        const closed = !box.isConnected || !box.getClientRects().length;
+        const closed = !box.isConnected;
+        if (disconnected && !closed) return operation.cancel();
+        disconnected = closed;
         if (!started) {
           if (closed) operation.cancel();
           return;
+        }
+        if ([...page.querySelectorAll(subjectSelector)].some(field =>
+            field !== subject && field.getClientRects?.().length)) {
+          return finish(new Error('偵測到其他撰寫視窗，無法確認寄送結果，請於 Gmail 手動確認'));
         }
         const current = notices();
         if (closed && current.some(node => node.getAttribute('role') === 'dialog' && !node.querySelector?.(subjectSelector))) {
@@ -462,12 +532,23 @@
           return finish(new Error('Gmail 出現錯誤、撤銷、捨棄或 Drive 分享提示，已停止寄送確認。'));
         }
         if (closed && current.some(node => sent.test(text(node)) && !sent.test(previous.get(node) || ''))) {
-          confirmedAt ??= Date.now();
+          if (confirmedAt === undefined) {
+            confirmedAt = Date.now();
+            deadline = confirmedAt + 35000;
+          }
         }
-        if (closed && confirmedAt !== undefined && Date.now() - confirmedAt >= 1500) finish();
+        if (confirmedAt === undefined) return;
+        const undoLink = page.querySelector?.('#link_undo');
+        if ((undoLink && visible(undoLink)) || current.some(node =>
+            [...(node.querySelectorAll?.(undoSelector) ?? [])].some(control => visible(control) && isUndo(control)))) {
+          undoSeen = true;
+          return;
+        }
+        if (undoSeen || Date.now() - confirmedAt >= 1500) finish();
       }
       page.addEventListener('click', undo, true);
       timer = setInterval(poll, 100);
+      box.addEventListener('click', click, true);
       if (button) {
         start();
         if (!finished) {
@@ -478,27 +559,45 @@
           }
         }
       } else {
-        box.addEventListener('click', click, true);
         box.addEventListener('keydown', keydown, true);
       }
     });
-    if (button) return result;
-    result.then(() => chrome.runtime.sendMessage({
-      type: 'GMAIL_SENT_CONFIRMED', sessionToken: payload.sessionToken, expectedVersion: payload.draftVersion,
-      composeId: payload.composeId, accountIndex
-    })).catch(() => {});
+    const confirmation = result.then(async () => {
+      const response = await chrome.runtime.sendMessage({
+        type: 'GMAIL_SENT_CONFIRMED', sessionToken: payload.sessionToken, expectedVersion: payload.draftVersion,
+        composeId: payload.composeId, accountIndex
+      });
+      if (!response?.ok) throw new Error(response?.error || 'Gmail 寄送確認失敗。');
+      return { sent: true };
+    });
+    if (button) return confirmation;
+    confirmation.catch(() => {});
     return { sent: false };
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { compose };
+    module.exports = { compose, storeChunk, restoreAttachments };
   } else if (!globalThis.gmailComposeListener) {
     globalThis.gmailComposeListener = true;
     let active;
     let watcher;
     chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (sender.id !== chrome.runtime.id) return;
+      if (message?.type === 'GMAIL_COMPOSE_CHUNK') {
+        try {
+          if (active || !helper.isGmailTabForAccount(location.href, message.accountIndex)) {
+            throw new Error('Gmail 分頁或帳號已變更。');
+          }
+          storeChunk(message);
+          respond({ ok: true });
+        } catch (error) {
+          clearChunks(message.composeId);
+          respond({ ok: false, error: error.message });
+        }
+        return;
+      }
       if (message?.type === 'GMAIL_COMPOSE_ABORT') {
+        clearChunks(message.composeId);
         for (const operation of [active, watcher]) {
           if (operation && message.composeId && operation.id === message.composeId) {
             operation.aborted = true;
@@ -510,10 +609,12 @@
       }
       if (message?.type !== 'GMAIL_COMPOSE') return;
       if (!helper.isGmailTabForAccount(location.href, message.payload?.accountIndex)) {
+        clearChunks(message.payload?.composeId);
         respond({ ok: false, error: 'Gmail 已切換帳號，請重新帶入。' });
         return;
       }
       if (active) {
+        clearChunks(message.payload?.composeId);
         respond({ ok: false, error: 'Gmail 正在帶入另一封郵件。' });
         return;
       }
@@ -524,7 +625,7 @@
           if (!result.sent) watcher = active;
           return { ok: true, ...result };
         }, error => ({ ok: false, error: error.message }))
-        .finally(() => { active = undefined; })
+        .finally(() => { clearChunks(message.payload?.composeId); active = undefined; })
         .then(respond);
       return true;
     });
