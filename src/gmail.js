@@ -6,11 +6,14 @@ const gmailOrigin = 'https://mail.google.com/*';
 const pending = new Map();
 let parentOrigin = '';
 let draft;
-let archive = { files: [], folder: '' };
+let archive = { files: [], folder: '', sourceKey: '' };
 let scanning = false;
 let scanError = '';
 let composing = false;
 let queuedDraft;
+let queuedReopen;
+let sessionToken;
+let sessionRead = 0;
 let scanVersion = 0;
 
 function checked(id) {
@@ -143,7 +146,7 @@ function requestParent(type, payload = {}) {
   });
 }
 
-window.addEventListener('message', event => {
+window.addEventListener('message', async event => {
   if (event.source !== parent || parent === window || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
@@ -152,25 +155,36 @@ window.addEventListener('message', event => {
     pending.delete(data.requestId);
     return;
   }
+  if (!['GMAIL_DRAFT', 'GMAIL_REOPENED'].includes(data.type) ||
+      typeof data.sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(data.sessionToken) ||
+      (sessionToken && sessionToken !== data.sessionToken)) return;
+  const key = 'gmailDraft:' + data.sessionToken;
+  const version = ++sessionRead;
+  const session = (await chrome.storage.session.get(key))[key];
+  if (version !== sessionRead || session?.origin !== event.origin || !session.draft) return;
+  sessionToken = data.sessionToken;
+  parentOrigin = session.origin;
+  const reopen = session.reopen && Boolean(queuedDraft || draft);
   if (composing) {
-    if (data.type === 'GMAIL_DRAFT') queuedDraft = { data, origin: event.origin };
-    if (data.type === 'GMAIL_REOPENED' && queuedDraft?.data.draft && queuedDraft.data.draft.documentNo === data.documentNo) {
-      const { rootFolder, archiveFolder, browserFolder } = data;
-      Object.assign(queuedDraft.data.draft, { rootFolder, archiveFolder, browserFolder });
+    if (reopen) {
+      queuedReopen = session.draft;
+      if (queuedDraft?.documentNo === queuedReopen.documentNo) queuedDraft = queuedReopen;
+    } else {
+      queuedDraft = session.draft;
+      queuedReopen = undefined;
     }
     return;
   }
-  applyDraftMessage(data, event.origin);
+  applyDraftMessage(session.draft, reopen);
 });
 
-function applyDraftMessage(data, origin) {
-  if (data.type === 'GMAIL_DRAFT') {
-    const next = data.draft;
-    if (!next || !['title', 'html', 'documentNo', 'rootFolder', 'archiveFolder', 'mergedFilename'].every(key =>
-      typeof next[key] === 'string') || typeof next.hasAttachments !== 'boolean') return;
-    parentOrigin = origin;
-    draft = next;
-    archive = { files: [], folder: '' };
+function applyDraftMessage(next, reopen) {
+  if (reopen && draft?.documentNo !== next.documentNo) return;
+  draft = next;
+  archive = { files: [], folder: '', sourceKey: '' };
+  $('archive-files').replaceChildren();
+  updateSummary();
+  if (!reopen) {
     $('title').value = tidyTitle(draft.title);
     $('title-choice').hidden = draft.title === $('title').value;
     $('original-title').textContent = draft.title;
@@ -179,14 +193,7 @@ function applyDraftMessage(data, origin) {
     $('manual-files').value = '';
     $('none').click();
     status.textContent = '';
-    $('archive-files').replaceChildren();
-  } else if (data.type === 'GMAIL_REOPENED' && draft && data.documentNo === draft.documentNo) {
-    if (typeof data.rootFolder !== 'string' || typeof data.archiveFolder !== 'string') return;
-    if (draft.archiveFolder !== data.archiveFolder || draft.browserFolder !== data.browserFolder) {
-      $('archive-files').replaceChildren();
-    }
-    draft = { ...draft, browserFolder: data.browserFolder, rootFolder: data.rootFolder, archiveFolder: data.archiveFolder };
-  } else return;
+  }
   loadRecipients().catch(error => { status.textContent = error.message; });
   scanAttachments();
 }
@@ -203,7 +210,7 @@ async function helperRequest(path, body) {
 async function approvedFolder(current) {
   const { archiveRootFolder } = await chrome.storage.local.get({ archiveRootFolder: '' });
   if (!current.rootFolder && !current.archiveFolder) return '';
-  return GmailHelper.validateArchiveFolder(current.rootFolder, current.archiveFolder, archiveRootFolder);
+  return GmailHelper.validateArchiveFolder(current.rootFolder, current.archiveFolder, archiveRootFolder, current.expectedArchiveName);
 }
 
 async function listFiles() {
@@ -235,13 +242,20 @@ async function listFiles() {
     }
     names.add(file.name.toLowerCase());
   }
+  if (current !== draft) throw new Error('公文已變更，請重新掃描。');
   return { folder: '', files: response.files };
 }
 
+function sourceKey(folder) {
+  return folder || 'browser:' + draft.browserFolder;
+}
+
 function renderFiles(result) {
+  const key = sourceKey(result.folder);
   const previous = new Map([...$('archive-files').querySelectorAll('input')].map(input => [input.value, input.checked]));
   $('archive-files').replaceChildren();
-  archive = result;
+  if (archive.sourceKey !== key) previous.clear();
+  archive = { ...result, sourceKey: key };
   const converted = new Set(archive.files.filter(file => /_轉檔結果\.txt$/i.test(file.name))
     .map(file => file.name.replace(/_轉檔結果\.txt$/i, '').toLowerCase()));
   for (const file of archive.files) {
@@ -257,18 +271,24 @@ function renderFiles(result) {
 }
 
 async function readArchiveFile(file, folder) {
+  const current = draft;
+  if (archive.sourceKey !== sourceKey(folder) || archive.folder !== folder || !archive.files.includes(file)) {
+    throw new Error('附件來源已變更，請重新掃描。');
+  }
   if (file.size > GmailHelper.maxBytes) throw new Error('單一附件不可超過 25 MB。');
   if (folder) {
-    const expected = await approvedFolder(draft);
+    const expected = await approvedFolder(current);
+    if (current !== draft) throw new Error('公文已變更，請重新掃描。');
     GmailHelper.validateHelperListResponse({ ok: true, folder, files: [] }, expected);
     GmailHelper.normalizeAndCheckFolderPath(folder, file.name);
     const data = await helperRequest('read-file-base64', { folder, filename: file.name });
+    if (current !== draft) throw new Error('公文已變更，請重新掃描。');
     const result = GmailHelper.validateHelperReadResponse(data, file.name);
     if (result.size !== file.size) throw new Error('附件已變更，請重新掃描。');
     return result;
   }
   const data = await requestParent('READ_BROWSER_FILE', { filename: GmailHelper.checkFilename(file.name) });
-  if (data.ok !== true || data.name !== file.name || !(data.buffer instanceof ArrayBuffer) || data.buffer.byteLength !== file.size) {
+  if (current !== draft || data.ok !== true || data.name !== file.name || !(data.buffer instanceof ArrayBuffer) || data.buffer.byteLength !== file.size) {
     throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
   }
   return encodeFile(new File([data.buffer], file.name));
@@ -409,11 +429,10 @@ $('compose').onclick = async () => {
   } finally {
     composing = false;
     $('compose').disabled = false;
-    if (queuedDraft) {
-      const { data, origin } = queuedDraft;
-      queuedDraft = undefined;
-      applyDraftMessage(data, origin);
-    }
+    const next = queuedDraft || queuedReopen;
+    const reopen = !queuedDraft;
+    queuedDraft = queuedReopen = undefined;
+    if (next) applyDraftMessage(next, reopen);
   }
 };
 

@@ -102,11 +102,15 @@ var GmailHelper = (() => {
     return (drive ? folder.slice(0, 3) : '\\\\') + parts.join('\\');
   }
 
-  function validateArchiveFolder(rootFolder, archiveFolder, approvedRoot) {
+  function validateArchiveFolder(rootFolder, archiveFolder, approvedRoot, expectedArchiveName) {
     const root = normalizeFolder(rootFolder);
     const folder = normalizeFolder(archiveFolder);
     if (root !== normalizeFolder(approvedRoot) || folder.slice(0, folder.lastIndexOf('\\')) !== root) {
       throw new Error('公文存檔路徑與核准的根目錄不符。');
+    }
+    const tail = name => checkFilename(name).replace(/^\d{7}-/, '');
+    if (!tail(expectedArchiveName) || tail(folder.split('\\').pop()) !== tail(expectedArchiveName)) {
+      throw new Error('公文資料夾名稱不符。');
     }
     return folder;
   }

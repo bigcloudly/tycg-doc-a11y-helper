@@ -55,17 +55,16 @@
   }
 
   function attachmentsReady(box, files) {
-    if (/上傳失敗|附件失敗|無法(?:上傳|附加)|upload failed|failed to (?:upload|attach)|couldn.t attach/i.test(box.innerText)) {
+    if (/上傳失敗|上傳錯誤|附件錯誤|附件失敗|upload error|attachment error|error (?:uploading|attaching)|無法(?:上傳|附加)|upload failed|failed to (?:upload|attach)|couldn.t attach/i.test(box.innerText)) {
       throw new Error(attachmentError);
     }
-    if (box.querySelector('[role="progressbar"], [aria-busy="true"]')) return false;
+    if (box.querySelector('[role="progressbar"], [aria-busy="true"], [aria-label*="上傳中"], [aria-label*="Uploading" i]')) return false;
     const controls = box.querySelectorAll(removeSelector);
     if (controls.length && controls.length !== files.length) return false;
     const mounted = box.querySelector('input[name="attach"]')?.files;
     if (mounted?.length && mounted.length !== files.length) return false;
     const names = [...box.querySelectorAll(fileSelector)]
       .map(el => el.getAttribute('data-filename') || el.getAttribute('download') || el.textContent.trim());
-    if (!names.length) return controls.length === files.length;
     if (names.length !== files.length) return false;
     return files.every(file => {
       const index = names.indexOf(file.name);
@@ -101,12 +100,24 @@
       const button = await waitFor(() => page.querySelector('[gh="cm"]'), '找不到 Gmail 撰寫按鈕，請確認已登入。');
       button.click();
     }
-    const subject = await waitFor(() => subjects().reverse().find(field =>
-      (useOpened || !previous.has(field)) && field.getClientRects().length), 'Gmail 撰寫視窗尚未開啟，請確認已登入。');
+    const subject = await waitFor(() => {
+      const candidates = subjects().filter(field =>
+        (useOpened || !previous.has(field)) && field.getClientRects().length);
+      if (candidates.length > 1) throw new Error('偵測到多個 Gmail 撰寫視窗。');
+      return candidates[0];
+    }, 'Gmail 撰寫視窗尚未開啟，請確認已登入。');
     const box = subject.closest('[role="dialog"]');
     if (!box) throw new Error('無法辨識 Gmail 撰寫視窗。');
     const body = await waitFor(() => box.querySelector(bodySelector), '找不到 Gmail 郵件內文欄位。');
-    const findTo = () => toField(box);
+    function checkTarget() {
+      if (!helper.isDefaultGmailTab(location.href)) throw new Error('Gmail 已切換帳號，請重新帶入。');
+      if (!box.isConnected || !subject.isConnected || !body.isConnected ||
+          !box.contains(subject) || !box.contains(body)) throw new Error('Gmail 撰寫視窗已變更。');
+    }
+    const findTo = () => {
+      checkTarget();
+      return toField(box);
+    };
     const missingTo = '找不到 Gmail 收件人欄位。';
     const initial = await waitFor(findTo, missingTo);
     if (subject.value || initial.input.value || hasBodyContent(body) || box.querySelector(attachmentSelector) ||
@@ -118,12 +129,14 @@
     const expected = new Set();
     for (const email of recipients) {
       const { input } = await waitFor(findTo, missingTo);
+      checkTarget();
       setValue(input, email);
       for (const type of ['keydown', 'keypress', 'keyup']) {
         input.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13,
           which: 13, bubbles: true, cancelable: true }));
       }
       input.blur();
+      checkTarget();
       expected.add(email.toLowerCase());
       await waitFor(() => {
         const target = findTo();
@@ -132,7 +145,9 @@
         return actual.length === expected.size && [...expected].every(address => actual.includes(address));
       }, 'Gmail 未確認收件人，請檢查撰寫視窗。');
     }
+    checkTarget();
     setValue(subject, title);
+    checkTarget();
     body.focus();
     const signature = body.querySelector('.gmail_signature');
     if (signature) body.prepend(template.content);
@@ -143,13 +158,25 @@
       for (const file of files) transfer.items.add(file);
       const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
         box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
+      checkTarget();
       if (input) {
         input.files = transfer.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
       } else {
         body.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
       }
-      await waitFor(() => attachmentsReady(box, files), attachmentError);
+      let readySince;
+      await waitFor(() => {
+        checkTarget();
+        if (!attachmentsReady(box, files)) {
+          readySince = undefined;
+          return false;
+        }
+        const now = Date.now();
+        readySince ??= now;
+        return now - readySince >= 300;
+      }, attachmentError);
+      checkTarget();
     }
   }
 

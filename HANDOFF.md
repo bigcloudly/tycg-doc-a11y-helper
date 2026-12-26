@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 測試與瀏覽器冒煙通過，待 Codex 額度恢復後執行唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：修復含查詢參數之預設 Gmail 網址判斷並通過全量 JS 語法（7 檔）、Node 單元測試（68/68）、Python 單元測試（16/16）及 Edge 未封裝擴充功能載入與 DOM 冒煙測試。
-- 關鍵檔案／環境：`src/gmail-helper.js`、`src/gmail.js`、`src/gmail-compose.js`、`src/content.js`、`src/announcement.js`、`src/options.js`、`tests/gmail.test.cjs`
-- 待辦／已知限制：Codex CLI 於 `Dec 27th, 2026 7:51 AM` 額度重置後執行 `git diff main...HEAD` 唯讀複審，確認無誤再由使用者核准合併回 `main`。
-- 建議下一棒代理與階段：Codex（唯讀複審，分支：`feat/gmail-send-phase1`）
+- 目前階段：Phase 1 五項複審修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：完成受信任工作階段綁定與完整目錄名稱驗證、公告快照身分核對、Gmail 附件連續穩定確認、視窗與帳號重驗、重開事件排隊與來源綁定；通過 8 檔 JS 語法、70/70 Node 單元測試、16/16 Python 測試與 Edge 冒煙測試。
+- 關鍵檔案／環境：`src/background.js`、`src/content.js`、`src/gmail.js`、`src/gmail-helper.js`、`src/gmail-compose.js`、`tests/gmail.test.cjs`
+- 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
+- 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）
