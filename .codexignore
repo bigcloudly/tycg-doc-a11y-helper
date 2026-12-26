@@ -1,0 +1,21 @@
+# Large third-party vendor bundles & binary assets (keep license notice)
+/src/vendor/*
+!src/vendor/THIRD-PARTY-LICENSES.txt
+/docs/images/
+/icons/
+
+# Local virtual environments, runtimes, and outputs
+/.venv/
+/converter/
+/runtime/
+/release/
+/installer/*.msi
+/installer/*.zip
+/tutorial/
+/analysis-114/
+/test-output/
+/online-manual/
+node_modules/
+**/__pycache__/
+*.pyc
+*.log

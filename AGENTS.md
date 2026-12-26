@@ -32,13 +32,13 @@
 ## 2. 雙代理協作分工與交接機制
 
 ### 7 步驟交替接力流程
-1. **開工（Antigravity）**：需求對齊、從 `main` 開立新功能分支、更新 `HANDOFF.md` 規格。
-2. **主要開發（Codex）**：讀取 `HANDOFF.md` 實作功能並完成本機 Commit。
-3. **測試（Antigravity）**：執行 JS / Python 測試與語法檢查，回寫結果至 `HANDOFF.md`。
-4. **把關（Codex，須開全新 Session 且唯讀不改碼）**：針對 `git diff main...HEAD` 與測試報告審查安全性與邊界條件，僅輸出問題清單。
-5. **檢視結果（Antigravity）**：彙整測試與審查結果，於 `HANDOFF.md` 列出明確「待修正清單」。
-6. **修正（Codex）**：嚴格依待修正清單修復並完成本機 Commit。
-7. **收尾（Antigravity）**：執行回歸測試與瀏覽器冒煙測試，產出驗收摘要後停下，待使用者確認後方可合併回 `main`。
+1. **開工（Antigravity）**：需求對齊、從 `main` 開立新功能分支、前期搜尋與整理最小上下文，並於 `HANDOFF.md` 明列目標檔案、函式與驗收條件。
+2. **主要開發（Codex）**：依指定檔案路徑、函式與驗收條件進行局部實作或重構（不掃描全專案、不改無關檔案）。
+3. **測試與本機 Commit（Antigravity）**：更新 `HANDOFF.md` 並精準 `git add` 後，依第 5 節對應變更類型執行該次暫存內容之檢查（JS／Python 測試與語法檢查、資源／設定檢查，以及 `HANDOFF.md` 交接格式、UTF-8 無 BOM 與 `git diff --cached --check`）；全數通過才完成本機 Commit，失敗則僅將關鍵錯誤堆疊與行號摘要回寫交給 Codex 修復。修復後須回到第 3 步重測。
+4. **把關（Codex，須開全新獨立 Session 且唯讀不改碼）**：僅讀取 Antigravity 傳入之精簡 `git diff main...HEAD`（排除鎖定檔與大型第三方／建置產物）與測試通過摘要進行輕量審查；僅輸出潛在 Bug、風險點與具體修正建議（無問題僅回覆 `LGTM`）。收到 `LGTM` 時跳過第 5～6 步，直接進入第 7 步。
+5. **檢視結果（Antigravity）**：彙整審查發現，於 `HANDOFF.md` 列出明確「待修正清單」。
+6. **修正（Codex）**：嚴格依待修正清單局部修復，不重寫整檔。修正完成後須回到第 3 步重測並完成 Commit，再進入第 4 步重新複審。
+7. **收尾（Antigravity）**：依第 5 節對應變更類型執行合併前回歸測試與瀏覽器冒煙測試（純文件／設定檔變更免跑瀏覽器冒煙）；若此時尚有新增或修改變更，須回到第 3 步完成檢查與本機 Commit，並由第 4 步複審最新 `HEAD`。確認無未提交變更後產出驗收摘要停下，待使用者確認後方可合併回 `main` 並結束該任務工作階段。
 
 ### 功能開發互動節奏（Antigravity 專屬規範）
 1. **需求對齊階段（問答制、一次一題）**：
@@ -53,12 +53,27 @@
    - 合併至 `main`（及執行 `git push`）前，**必須經過使用者明確確認**。
 
 ### 跨代理交接機制（`HANDOFF.md`）
-- 每次換手前，必須更新根目錄 `HANDOFF.md`，以 **3 到 5 行**簡潔記錄：
+- 需要寫碼交接時（第 1、3、5 步），必須更新根目錄 `HANDOFF.md`，以 **3 到 5 行**簡潔記錄（第 4 步唯讀審查與第 7 步驗收停等期間免寫 `HANDOFF.md`，審查結果由 Codex 直接回傳 Antigravity）：
   1. 目前階段
   2. 剛完成項目
-  3. 關鍵檔案
-  4. 待辦事項／已知限制
+  3. 關鍵檔案與目標函式
+  4. 待辦事項／已知限制（精簡摘要，不貼冗長 Log）
   5. 建議下一棒代理與分支名稱
+
+### Codex 主力開發與 Code Review 省額度規範
+- **設定檔盤點依據（位於 `~/.codex/`，本專案僅按檔名指定呼叫，嚴禁修改 `.toml` 原檔）**：
+  - 預設 `config.toml`：`model = "gpt-6.2-sol"`、`model_reasoning_effort = "medium"`
+  - `low.config.toml`：`model_reasoning_effort = "low"`（繼承預設模型）
+  - `balanced.config.toml`：`model_reasoning_effort = "medium"`（繼承預設模型）
+  - `deep.config.toml`：`model_reasoning_effort = "high"`（繼承預設模型）
+- **核心協作與省額度守則**：
+  1. **明確分工**：程式實作、重構與 Code Review 皆由 Codex 執行；Antigravity 專職負責前期檔案搜尋、上下文整理、執行測試／檢查、錯誤 Log 摘要、產出 `git diff` 與 Git 操作。
+  2. **精準派工（最小上下文）**：Antigravity 呼叫 Codex 寫程式前，必須先列出「目標檔案路徑」、「需新增／修改的函式」與「驗收條件」，不得要求 Codex 自行掃描整個專案。
+  3. **局部修改原則**：Codex 僅針對指定區塊或函式進行新增／修改，不得擅自重構無關檔案，亦避免不必要的整檔重寫。
+  4. **錯誤回報瘦身**：測試或語法檢查失敗時，Antigravity 僅將關鍵錯誤堆疊與相關行號摘要交給 Codex 修復，不傳遞完整冗長的終端機 Log。
+  5. **輕量 Code Review（獨立執行）**：測試通過後，Antigravity 必須開立新的單次 Codex 呼叫進行 Code Review，僅傳入精簡後的 `git diff`（排除鎖定檔與編譯／第三方產物）與測試通過摘要，不得沿用開發階段的對話歷史。Codex 僅輸出潛在 Bug、風險點與具體修正建議（無問題則回覆 `LGTM`），不輸出冗長總結或重寫完整程式碼；若安全或邊界判斷取決於未出現在 diff 中的呼叫端或驗證函式，須具體指出所缺的檔案或函式片段，由 Antigravity 補充後再判定。
+  6. **設定檔分級呼叫**：依據任務難度明確指定 `~/.codex/` 下對應的設定檔——小幅修改與常規 Review 優先使用 `low.config.toml`（`low`）；一般功能開發使用 `balanced.config.toml`（`medium`）；僅在核心演算法、安全性審查或連續兩次除錯失敗時，才切換至 `deep.config.toml`（`high`）。
+  7. **單一任務即結案**：每完成一個獨立小功能的開發與 Review 合併，即結束相關工作階段，避免上下文累積膨脹。
 
 ---
 
@@ -72,7 +87,7 @@
 - **自動本機 Commit 授權與煞車**：
   - 僅在以下條件同時成立時，始可執行本機自動 Commit：
     1. 目前位於功能分支（非 `main`）。
-    2. 對應的語法檢查與相關測試皆已通過。
+    2. 已通過第 5 節依變更類型規定的 Commit 前檢查。
     3. 明確列出檔案路徑執行 `git add <file1> <file2>`（**嚴禁使用 `git add .` 或 `git add -A`**）。
   - 未經使用者明確核准，**嚴禁執行 `git push` 或合併回 `main`**。
 
@@ -90,11 +105,12 @@
 ## 5. 分級測試與驗收門檻
 
 - **日常開發（Commit 前門檻）**：
-  - 每次本機 Commit 前，必須執行受影響模組對應的 JS 語法檢查（`node --check`）或 Node / Python 單元測試並全數通過。
+  - 涉及程式碼或擴充功能資源（如 `manifest.json`、HTML/CSS、圖示等）時，每次本機 Commit 前，必須執行受影響模組對應的 JS 語法檢查（`node --check`）、Node／Python 單元測試或資源路徑／JSON 檢查，並通過 `git diff --cached --check` 及 UTF-8 無 BOM（文字檔）檢查。
+  - 純文件／設定檔變更（如 `.md`、`.codexignore`）須於精準 `git add` 後執行 `git diff --cached --check` 並檢查 UTF-8 無 BOM；修改忽略規則時須驗證匹配結果，修改交接檔時須檢查交接格式。
 - **合併進 `main` 前（發布前門檻）**：
-  - 執行完整 JS 語法檢查與 Node / Python 單元測試。
-  - 完成 Codex 唯讀 Code Review 並修復待修正清單。
-  - 由 Antigravity 完成瀏覽器實際載入與冒煙測試，並於使用者確認後始得合併。
+  - 涉及程式碼或擴充功能資源時，須執行完整 JS 語法檢查與 Node / Python 單元測試，並由 Antigravity 完成瀏覽器實際載入與冒煙測試。
+  - 純文件／設定檔變更（未更動程式碼與擴充功能資源）免執行瀏覽器冒煙測試，須完成上述文件／格式檢查。
+  - 所有變更合併前皆須完成 Codex 唯讀 Code Review 並修復待修正清單，並於使用者確認後始得合併。
 
 ---
 
