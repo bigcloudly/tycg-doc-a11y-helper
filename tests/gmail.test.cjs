@@ -406,6 +406,13 @@ test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後�
   assert.equal(part.done, false);
   assert.equal((await context.bridge('POST_FILE', '115001', { expectedVersion: 99 })).ok, false);
   assert.equal(replies.length, 1);
+  const stale = await segment({ offset: 0 });
+  const originalDraft = context.previewDrafts.get(dialog);
+  context.previewDrafts.set(dialog, { ...originalDraft });
+  const resume = () => segment({ offset: 1, readId: stale.readId });
+  assert.equal((await resume()).ok, false);
+  context.previewDrafts.set(dialog, originalDraft);
+  assert.equal((await resume()).ok, false);
   context.previewDrafts.set(dialog, { ...context.previewDrafts.get(dialog) });
   finish({ ok: true });
   await downloading;

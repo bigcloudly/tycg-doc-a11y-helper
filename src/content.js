@@ -1173,8 +1173,12 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         if (offset > 0) {
           readId = payload.readId;
           snapshot = browserReadSnapshots.get(readId);
+          if (snapshot && snapshot.source !== source) {
+            releaseSnapshot(readId);
+            throw new Error('???????????????');
+          }
           if (!snapshot || snapshot.name !== filename || snapshot.expectedSubFolder !== expectedSubFolder ||
-              snapshot.source !== source || offset >= snapshot.size) {
+              offset >= snapshot.size) {
             throw new Error('附件讀取快照無效，請重新掃描。');
           }
         } else {
