@@ -192,7 +192,7 @@ async function bridgeGmailParent(message, sender, announcement = false) {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('src/' + page + '.html?embedded=1') ||
       typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken) ||
       (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
-        !(announcement && action === 'POST_FILE'))) {
+        action !== 'POST_FILE')) {
     throw new Error((announcement ? '公告' : 'Gmail') + ' 附件請求來源不正確。');
   }
   const key = (announcement ? 'announcementSession:' : 'gmailDraft:') + sessionToken;
@@ -201,6 +201,13 @@ async function bridgeGmailParent(message, sender, announcement = false) {
   if (!owner || !(record.expiresAt > Date.now()) || record.draft.documentNo !== documentNo ||
       Number(owner[1]) !== record.tabId || sender.tab?.id !== record.tabId) {
     throw new Error((announcement ? '公告' : 'Gmail') + ' 工作階段已失效或公文已變更。');
+  }
+  if (action === 'POST_FILE' && !announcement &&
+      (!payload?.composeId || !Number.isSafeInteger(payload.expectedVersion) ||
+       record.draftVersion !== payload.expectedVersion ||
+       record.confirmedCompose?.composeId !== payload.composeId ||
+       record.confirmedCompose.draftVersion !== record.draftVersion)) {
+    throw new Error('Gmail 寄送確認已失效。');
   }
   const result = await chrome.tabs.sendMessage(record.tabId, {
     type: announcement ? 'ANNOUNCEMENT_BRIDGE_REQUEST' : 'GMAIL_BRIDGE_REQUEST', sessionToken, action, documentNo, payload
@@ -228,25 +235,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     clearGmailDraft(message.sessionToken, sender).then(sendResponse, replyFailed(sendResponse));
     return true;
   }
-  if (message?.type === 'VERIFY_GMAIL_COMPOSE') {
+  if (['VERIFY_GMAIL_COMPOSE', 'GMAIL_SENT_CONFIRMED'].includes(message?.type)) {
     const failure = { ok: false, error: 'Gmail 工作階段已失效或草稿已變更，請重新帶入。' };
     if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
-        !GmailHelper.isDefaultGmailTab(sender.tab.url) || !GmailHelper.isDefaultGmailTab(sender.url) ||
+        !GmailHelper.isGmailTabForAccount(sender.tab.url, message.accountIndex) ||
+        !GmailHelper.isGmailTabForAccount(sender.url, message.accountIndex) ||
         typeof message.sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(message.sessionToken)) {
       sendResponse(failure);
       return;
     }
     const key = 'gmailDraft:' + message.sessionToken;
-    Promise.all([chrome.storage.session.get(key), chrome.storage.local.get({ gmailExpectedAccount: '' })])
-      .then(([records, settings]) => {
+    queueGmailStorage(async () => Promise.all([chrome.storage.session.get(key), chrome.storage.local.get({ gmailExpectedAccount: '', gmailMaxAttachmentMb: 25 })])
+      .then(async ([records, settings]) => {
         const session = records[key];
-        if (!session || session.expiresAt <= Date.now() || session.draftVersion !== message.expectedVersion) {
+        if (!session?.draft || !(session.expiresAt > Date.now()) || !Number.isInteger(message.expectedVersion) ||
+            session.draftVersion !== message.expectedVersion) {
           return sendResponse(failure);
         }
+        if (message.type === 'GMAIL_SENT_CONFIRMED') {
+          if (typeof message.composeId !== 'string' || !message.composeId) return sendResponse(failure);
+          session.confirmedCompose = { composeId: message.composeId, draftVersion: session.draftVersion };
+          await chrome.storage.session.set({ [key]: session });
+          return chrome.runtime.sendMessage({
+            type: message.type, sessionToken: message.sessionToken,
+            draftVersion: message.expectedVersion, composeId: message.composeId
+          }).then(() => sendResponse({ ok: true }));
+        }
         const rule = GmailHelper.normalizeExpectedGmailAccount(settings.gmailExpectedAccount);
-        sendResponse(rule === message.expectedAccount ? { ok: true } :
-          { ok: false, error: '預期寄件帳號設定已變更，請重新確認後再帶入。' });
-      }).catch(() => sendResponse(failure));
+        const limit = GmailHelper.maxBytesForMb(settings.gmailMaxAttachmentMb);
+        sendResponse(rule === message.expectedAccount && (message.maxBytes ?? GmailHelper.maxBytes) === limit ? { ok: true } :
+          { ok: false, error: '預期寄件帳號設定已變更或附件上限已變更，請重新確認後再帶入。' });
+      })).catch(() => sendResponse(failure));
     return true;
   }
   if (message?.type === 'REGISTER_GMAIL_DRAFT') {

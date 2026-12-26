@@ -9,24 +9,61 @@ let scanning = false;
 let scanError = '';
 let composing = false;
 let expectedAccount;
-function showAccountNotice(rule) {
+let maxAttachmentMb = 25;
+function showAccountNotice(rule = expectedAccount) {
   expectedAccount = rule;
-  $('account-notice').textContent = rule
-    ? '預期寄件帳號／網域：' + rule + '（按下後 Gmail 會自動儲存草稿，寫入前將核對實際登入帳號，不符即中止）。'
-    : '將帶入瀏覽器預設第 1 個 Gmail 帳號（/mail/u/0/），按下後 Gmail 會自動儲存草稿並上傳附件，請先確認帳號、收件人與附件。';
+  const auto = $('auto-send').checked;
+  $('compose').textContent = auto ? '直接自動寄出至 Gmail' : '帶入 Gmail 網頁（確認後手動寄出）';
+  const notice = $('account-notice');
+  try {
+    const index = GmailHelper.normalizeAccountIndex($('account-index').value);
+    notice.textContent = '/mail/u/' + index + '/ · 預期寄件帳號／網域 ' + (rule || '未設定') +
+      ' · ' + (auto ? '直接自動寄出' : '停留撰寫視窗') + '。Gmail 會自動儲存草稿。';
+  } catch (error) {
+    notice.textContent = error.message;
+  }
 }
+
+function applySettings(settings) {
+  if ('gmailAccountIndex' in settings) $('account-index').value = GmailHelper.normalizeAccountIndex(settings.gmailAccountIndex);
+  if ('gmailSendMode' in settings) $('auto-send').checked = GmailHelper.normalizeSendMode(settings.gmailSendMode) === 'auto';
+  if ('gmailMaxAttachmentMb' in settings) maxAttachmentMb = GmailHelper.normalizeMaxAttachmentMb(settings.gmailMaxAttachmentMb);
+  if ('gmailExpectedAccount' in settings) expectedAccount = GmailHelper.normalizeExpectedGmailAccount(settings.gmailExpectedAccount);
+  showAccountNotice();
+  updateSummary();
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.gmailExpectedAccount) {
-    if (composing) {
-      accountChanged = true;
-      abortCompose();
-    }
-    showAccountNotice(changes.gmailExpectedAccount.newValue ?? '');
+  if (area !== 'local') return;
+  const settings = {};
+  for (const key of ['gmailExpectedAccount', 'gmailAccountIndex', 'gmailSendMode', 'gmailMaxAttachmentMb']) {
+    if (changes[key]) settings[key] = changes[key].newValue ?? '';
+  }
+  if (!Object.keys(settings).length) return;
+  if (composing) {
+    accountChanged = true;
+    abortCompose();
+  }
+  try {
+    applySettings(settings);
+  } catch (error) {
+    expectedAccount = undefined;
+    status.textContent = error.message;
   }
 });
-chrome.storage.local.get({ gmailExpectedAccount: '' }).then(settings => {
-  if (expectedAccount === undefined) showAccountNotice(settings.gmailExpectedAccount);
-}).catch(error => { status.textContent = error.message; });
+chrome.storage.local.get({ gmailExpectedAccount: '', gmailAccountIndex: '0', gmailSendMode: 'draft', gmailMaxAttachmentMb: 25 })
+  .then(applySettings).catch(error => { status.textContent = error.message; });
+
+$('account-index').oninput = $('auto-send').onchange = () => {
+  if (composing) {
+    accountChanged = true;
+    abortCompose();
+  }
+  showAccountNotice();
+};
+$('manual-files').onchange = updateSummary;
+$('archive-files').onchange = updateSummary;
+
 let queuedDraft;
 let queuedReopen;
 let sessionToken;
@@ -54,7 +91,19 @@ function updateSummary() {
   } catch (error) {
     $('email-error').textContent = error.message;
   }
-  const attachments = checked('archive-files').length + $('manual-files').files.length;
+  const names = checked('archive-files');
+  const files = [...archive.files.filter(file => names.includes(file.name)), ...$('manual-files').files];
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  const mime = GmailHelper.estimateMimeBytes(total);
+  const limit = GmailHelper.maxBytesForMb(maxAttachmentMb);
+  const size = $('attachment-size');
+  const mb = bytes => (bytes / 1024 ** 2).toFixed(2);
+  size.textContent = '原始 ' + mb(total) + ' MB · 預估 MIME ' + mb(mime) + ' MB · 上限 ' + maxAttachmentMb + ' MB';
+  size.style.color = total > limit ? '#b00020' : mime > limit ? '#883b00' : '';
+  size.style.fontWeight = mime > limit ? 'bold' : '';
+  if (total > limit) size.textContent += '。附件超限，無法帶入或寄出。';
+  else if (mime > limit) size.textContent += '。MIME 膨脹可能觸發 Google Drive 連結，請改用停留撰寫視窗。';
+  const attachments = files.length;
   $('summary').textContent = ($('title').value.trim() || '尚未填寫主旨') + ' · 收件人 ' + count + ' 位 · 附件 ' + attachments + ' 件';
 }
 
@@ -165,6 +214,29 @@ function requestParent(type, payload = {}) {
 let sessionReadQueue = Promise.resolve();
 let activeComposeTabId;
 let activeComposeId;
+let lastComposeId;
+let confirmedComposeId;
+function resetPostSend() {
+  confirmedComposeId = lastComposeId = undefined;
+  $('post-send-actions').hidden = true;
+}
+chrome.runtime?.onMessage.addListener((message, sender) => {
+  if (sender.id === chrome.runtime.id && message?.type === 'GMAIL_SENT_CONFIRMED' &&
+      lastComposeId && message.composeId === lastComposeId && message.sessionToken === sessionToken &&
+      message.draftVersion === currentDraftVersion) {
+    confirmedComposeId = message.composeId;
+    $('post-send-actions').hidden = false;
+  }
+});
+$('post-send-file').onclick = async () => {
+  if ($('post-send-actions').hidden) return;
+  try {
+    const result = await requestParent('POST_FILE', { composeId: confirmedComposeId, expectedVersion: currentDraftVersion });
+    if (!result?.ok) throw new Error('公文已變更，請重新核對。');
+  } catch (error) {
+    status.textContent = error.message;
+  }
+};
 let accountChanged = false;
 
 function abortCompose() {
@@ -172,6 +244,7 @@ function abortCompose() {
     chrome.tabs.sendMessage(activeComposeTabId, {
       type: 'GMAIL_COMPOSE_ABORT', composeId: activeComposeId
     }).catch(() => {});
+    activeComposeTabId = activeComposeId = undefined;
   }
 }
 window.addEventListener('message', async event => {
@@ -196,6 +269,8 @@ window.addEventListener('message', async event => {
     const pending = queuedDraft || queuedReopen;
     const latestVersion = pending?.draftVersion ?? currentDraftVersion;
     if (draftVersion <= latestVersion) return;
+    resetPostSend();
+    abortCompose();
     sessionToken = data.sessionToken;
     sessionExpiresAt = session.expiresAt;
     sessionOrigin = session.origin;
@@ -203,7 +278,6 @@ window.addEventListener('message', async event => {
     const reopen = session.reopen === true &&
       current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
     if (composing) {
-      abortCompose();
       const next = { draft: session.draft, draftVersion };
       if (reopen && !queuedDraft) {
         queuedReopen = next;
@@ -234,6 +308,7 @@ function applyDraftMessage(next, reopen, nextVersion) {
     setBody(draft.html);
     $('adhoc').value = '';
     $('manual-files').value = '';
+    updateSummary();
     $('none').click();
     status.textContent = '';
   }
@@ -320,12 +395,33 @@ function renderFiles(result) {
   updateSummary();
 }
 
+async function sendComposeChunks(attachments, tabId, composeId, accountIndex, checkDraft) {
+  const limit = 16 * 1024 * 1024;
+  if (attachments.reduce((sum, item) => sum + item.base64.length, 0) <= limit) return;
+  for (const [index, item] of attachments.entries()) {
+    const totalChunks = Math.max(1, Math.ceil(item.base64.length / limit));
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+      await checkGmailTab(tabId, accountIndex);
+      checkDraft();
+      const result = await chrome.tabs.sendMessage(tabId, {
+        type: 'GMAIL_COMPOSE_CHUNK', composeId, index, chunkIndex, totalChunks, accountIndex,
+        data: item.base64.slice(chunkIndex * limit, (chunkIndex + 1) * limit)
+      });
+      checkDraft();
+      await checkGmailTab(tabId, accountIndex);
+      checkDraft();
+      if (!result?.ok) throw new Error(result?.error || 'Gmail 附件分段傳送失敗。');
+    }
+    attachments[index] = { name: item.name, size: item.size, chunked: true, totalChunks };
+  }
+}
+
 async function readArchiveFile(file, folder, browserSubFolder = archive.browserSubFolder) {
   const current = draft;
   if (archive.sourceKey !== sourceKey(folder, browserSubFolder) || archive.browserSubFolder !== browserSubFolder || archive.folder !== folder || !archive.files.includes(file)) {
     throw new Error('附件來源已變更，請重新掃描。');
   }
-  if (file.size > GmailHelper.maxBytes) throw new Error('單一附件不可超過 25 MB。');
+  if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb)) throw new Error('單一附件不可超過設定上限。');
   if (folder) {
     const expected = await approvedFolder(current);
     if (current !== draft) throw new Error('公文已變更，請重新掃描。');
@@ -333,21 +429,39 @@ async function readArchiveFile(file, folder, browserSubFolder = archive.browserS
     GmailHelper.normalizeAndCheckFolderPath(folder, file.name);
     const data = await helperRequest('read-file-base64', { folder, filename: file.name });
     if (current !== draft) throw new Error('公文已變更，請重新掃描。');
-    const result = GmailHelper.validateHelperReadResponse(data, file.name);
+    const result = GmailHelper.validateHelperReadResponse(data, file.name, GmailHelper.maxBytesForMb(maxAttachmentMb));
     if (result.size !== file.size) throw new Error('附件已變更，請重新掃描。');
     return result;
   }
-  const data = await requestParent('READ_BROWSER_FILE', { filename: GmailHelper.checkFilename(file.name),
-    expectedSubFolder: GmailHelper.checkFilename(browserSubFolder) });
-  if (current !== draft || data.ok !== true || data.name !== file.name || data.size !== file.size) {
-    throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
-  }
-  return GmailHelper.validateHelperReadResponse(data, file.name);
+  const CHUNK_RAW_BYTES = 12 * 1024 * 1024;
+  const chunks = [];
+  let offset = 0;
+  let readId;
+  do {
+    const data = await requestParent('READ_BROWSER_FILE', {
+      filename: GmailHelper.checkFilename(file.name),
+      expectedSubFolder: GmailHelper.checkFilename(browserSubFolder),
+      ...(file.size > CHUNK_RAW_BYTES && { offset, chunkBytes: CHUNK_RAW_BYTES }),
+      ...(offset > 0 && { readId })
+    });
+    if (offset === 0) readId = data.readId;
+    const length = Math.min(CHUNK_RAW_BYTES, file.size - offset);
+    if (current !== draft || data.ok !== true || data.name !== file.name || data.size !== file.size ||
+        (file.size > CHUNK_RAW_BYTES && (typeof readId !== 'string' || !readId || data.readId !== readId ||
+          data.offset !== offset || data.chunkSize !== length ||
+          data.done !== (offset + length === file.size) || data.base64?.length !== Math.ceil(length / 3) * 4))) {
+      throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
+    }
+    chunks.push(data.base64);
+    offset += length;
+  } while (offset < file.size);
+  return GmailHelper.validateHelperReadResponse({ ...file, ok: true, base64: chunks.join('') },
+    file.name, GmailHelper.maxBytesForMb(maxAttachmentMb));
 }
 
 async function encodeFile(file) {
   GmailHelper.checkFilename(file.name);
-  if (file.size > GmailHelper.maxBytes) throw new Error('單一附件不可超過 25 MB。');
+  if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb)) throw new Error('單一附件不可超過設定上限。');
   const reader = new FileReader();
   return new Promise((resolve, reject) => {
     reader.onerror = () => reject(new Error('無法讀取 ' + file.name));
@@ -417,12 +531,12 @@ async function scanAttachments() {
 }
 $('rescan').onclick = scanAttachments;
 
-async function openGmail() {
+async function openGmail(accountIndex = '0') {
   const tabs = await chrome.tabs.query({ url: gmailOrigin });
-  const existing = tabs.find(tab => GmailHelper.isDefaultGmailTab(tab.url)) ||
-    tabs.find(tab => GmailHelper.isDefaultInboxAlias(tab.url));
+  const existing = tabs.find(tab => GmailHelper.isGmailTabForAccount(tab.url, accountIndex)) ||
+    (accountIndex === '0' && tabs.find(tab => GmailHelper.isDefaultInboxAlias(tab.url)));
   const tab = existing ? await chrome.tabs.update(existing.id, { active: true }) :
-    await chrome.tabs.create({ url: GmailHelper.buildGmailComposeUrl(), active: true });
+    await chrome.tabs.create({ url: GmailHelper.buildGmailComposeUrl(accountIndex), active: true });
   if (existing && chrome.windows) await chrome.windows.update(tab.windowId, { focused: true });
   const deadline = Date.now() + 20000;
   let current = tab;
@@ -431,19 +545,21 @@ async function openGmail() {
     await new Promise(resolve => setTimeout(resolve, 200));
     current = await chrome.tabs.get(tab.id);
   }
-  await checkGmailTab(tab.id);
+  await checkGmailTab(tab.id, accountIndex);
   return { tabId: tab.id, newTab: !existing };
 }
 
-async function checkGmailTab(tabId) {
+async function checkGmailTab(tabId, accountIndex) {
   const tab = await chrome.tabs.get(tabId);
-  if (!GmailHelper.isDefaultGmailTab(tab.url) || tab.pendingUrl && !GmailHelper.isDefaultGmailTab(tab.pendingUrl)) {
-    throw new Error('Gmail 分頁已離開預設帳號或尚未登入，請重新帶入。');
+  if (!GmailHelper.isGmailTabForAccount(tab.url, accountIndex) || tab.pendingUrl && !GmailHelper.isGmailTabForAccount(tab.pendingUrl, accountIndex)) {
+    throw new Error('Gmail 分頁已離開目標帳號或尚未登入，請重新帶入。');
   }
 }
 
 $('compose').onclick = async () => {
   if (composing) return;
+  abortCompose();
+  resetPostSend();
   const selectedFolder = archive.folder;
   const selectedSubFolder = archive.browserSubFolder;
   const selectedSourceKey = archive.sourceKey;
@@ -491,18 +607,23 @@ $('compose').onclick = async () => {
     const manual = [...$('manual-files').files];
     if (files.length !== names.length) throw new Error('附件清單已變更，請重新掃描。');
     const selected = [...files, ...manual];
-    GmailHelper.checkTotalAttachmentBytes(selected);
+    const accountIndex = GmailHelper.normalizeAccountIndex($('account-index').value);
+    const maxBytes = GmailHelper.maxBytesForMb(maxAttachmentMb);
+    let sendMode = $('auto-send').checked ? 'auto' : 'draft';
+    GmailHelper.checkSendSize(selected, maxBytes, sendMode, expectedAccount);
     const internal = selected.filter(file => GmailHelper.isInternalApprovalFile(file.name, draft.mergedFilename));
     if (internal.length && !window.confirm('以下為內部批核或公假檔案，確定要帶入 Gmail 並供收件人閱覽嗎？\n' +
       internal.map(file => file.name).join('\n'))) {
       status.textContent = '已取消帶入 Gmail。';
       return;
     }
+    const downgraded = internal.length > 0 && sendMode === 'auto';
+    if (downgraded) sendMode = 'draft';
     status.textContent = '正在準備 Gmail 撰寫視窗…';
     const allowed = await chrome.permissions.request({ origins: [gmailOrigin] });
     checkDraft();
     if (!allowed) throw new Error('請允許存取 Gmail 網頁。');
-    const { tabId, newTab } = await openGmail();
+    const { tabId, newTab } = await openGmail(accountIndex);
     checkDraft();
     const attachments = [];
     for (const file of files) {
@@ -513,27 +634,38 @@ $('compose').onclick = async () => {
       attachments.push(await encodeFile(file));
       checkDraft();
     }
-    await checkGmailTab(tabId);
+    await checkGmailTab(tabId, accountIndex);
     checkDraft();
     await chrome.scripting.executeScript({ target: { tabId }, files: ['src/gmail-helper.js', 'src/gmail-compose.js'] });
-    await checkGmailTab(tabId);
+    await checkGmailTab(tabId, accountIndex);
     checkDraft();
     await verifySession();
     checkDraft();
     const composeId = crypto.randomUUID();
-    activeComposeId = composeId;
+    lastComposeId = activeComposeId = composeId;
     activeComposeTabId = tabId;
+    await sendComposeChunks(attachments, tabId, composeId, accountIndex, checkDraft);
+    checkDraft();
     const result = await chrome.tabs.sendMessage(tabId, {
       type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab,
-        sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount }
+        sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount, accountIndex, maxBytes, sendMode }
     });
     checkDraft();
     if (!result?.ok) throw new Error(result?.error || '無法帶入 Gmail 撰寫視窗。');
-    status.textContent = '已帶入 Gmail 撰寫視窗，請確認收件人、內容與附件後手動點擊傳送';
+    if (result.sent === true) {
+      confirmedComposeId = composeId;
+      $('post-send-actions').hidden = false;
+      status.textContent = 'Gmail 已寄出。';
+    } else {
+      status.textContent = downgraded ? '因含內部批核檔，已改為停留撰寫視窗供人工確認。' :
+        '已帶入 Gmail 撰寫視窗，請確認收件人、內容與附件後手動點擊傳送';
+    }
   } catch (error) {
+    abortCompose();
+    resetPostSend();
     status.textContent = error.message;
   } finally {
-    activeComposeTabId = activeComposeId = undefined;
+    if (!lastComposeId) activeComposeTabId = activeComposeId = undefined;
     composing = false;
     $('rescan').disabled = scanning;
     $('compose').disabled = false;

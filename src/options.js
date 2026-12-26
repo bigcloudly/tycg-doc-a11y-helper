@@ -90,25 +90,36 @@ async function changeRecipients(update, message) {
   }
 }
 
-const accountField = document.getElementById('gmail-expected-account');
-chrome.storage.local.get({ gmailExpectedAccount: '' }).then(settings => {
-  accountField.value = settings.gmailExpectedAccount;
-});
+const gmailFields = {
+  gmailExpectedAccount: ['gmail-expected-account', '', GmailHelper.normalizeExpectedGmailAccount],
+  gmailAccountIndex: ['gmail-account-index', '0', GmailHelper.normalizeAccountIndex],
+  gmailSendMode: ['gmail-send-mode', 'draft', GmailHelper.normalizeSendMode],
+  gmailMaxAttachmentMb: ['gmail-max-mb', 25, GmailHelper.normalizeMaxAttachmentMb]
+};
+function displayGmailSettings(settings) {
+  for (const [key, [id, fallback]] of Object.entries(gmailFields)) {
+    if (key in settings) document.getElementById(id).value = settings[key] ?? fallback;
+  }
+}
+chrome.storage.local.get(Object.keys(gmailFields)).then(displayGmailSettings);
 document.getElementById('gmail-account-form').onsubmit = async event => {
   event.preventDefault();
   try {
-    const gmailExpectedAccount = GmailHelper.normalizeExpectedGmailAccount(accountField.value);
-    await chrome.storage.local.set({ gmailExpectedAccount });
-    accountField.value = gmailExpectedAccount;
-    recipientStatus.textContent = '已儲存帳號設定。';
+    const settings = {};
+    for (const [key, [id, , normalize]] of Object.entries(gmailFields)) {
+      settings[key] = normalize(document.getElementById(id).value);
+    }
+    await chrome.storage.local.set(settings);
+    displayGmailSettings(settings);
+    recipientStatus.textContent = '已儲存 Gmail 設定。';
   } catch (error) {
     recipientStatus.textContent = error.message;
   }
 };
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.gmailExpectedAccount) {
-    accountField.value = changes.gmailExpectedAccount.newValue ?? '';
+  if (area === 'local') {
+    displayGmailSettings(Object.fromEntries(Object.entries(changes).map(([key, change]) => [key, change.newValue])));
   }
   if (area === 'local' && changes.gmailRecipients) changeRecipients(list => list);
 });

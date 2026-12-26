@@ -1083,19 +1083,28 @@ async function browserArchiveFiles(data, filename, expectedSubFolder) {
 function bindPreviewBridge(dialog, frame, prefix, origin) {
   let download = Promise.resolve();
   const gmail = prefix === 'GMAIL';
+  const browserReadSnapshots = new Map();
+  function releaseSnapshot(readId) {
+    const snapshot = browserReadSnapshots.get(readId);
+    if (!snapshot) return;
+    clearTimeout(snapshot.timer);
+    browserReadSnapshots.delete(readId);
+  }
+
+  const CHUNK_RAW_BYTES = 12 * 1024 * 1024;
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type !== prefix + '_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
         !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
     const { action, documentNo, payload } = message;
     if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
-        !(action === 'POST_FILE' && !gmail)) return;
+        action !== 'POST_FILE') return;
     const reply = (_, result) => sendResponse(result);
-    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder)
+    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder, payload)
       .catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   });
 
-  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder) {
+  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder, payload) {
     const matches = data => {
       const current = previewDrafts.get(dialog);
       return typeof documentNo === 'string' && current.documentNo === documentNo &&
@@ -1104,16 +1113,18 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
           ? current.sourceText === data.text
           : current.html === buildAccessibleFragment(data)));
     };
-    if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
+    if (type === prefix + '_POST_FILE') {
       const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
-      if (!matches(collectDocumentData())) {
+      const validVersion = () => !gmail || (Number.isSafeInteger(payload?.expectedVersion) &&
+        gmailSessions.get(dialog)?.draftVersion === payload.expectedVersion);
+      if (!validVersion() || !matches(collectDocumentData())) {
         changed();
         return reply(null, { ok: false });
       }
-      dialog.close();
-      setStatus('校網公告已發佈，正在接續一鍵簽辦…');
       const expectedDraft = previewDrafts.get(dialog);
-      download.then(() => previewDrafts.get(dialog) === expectedDraft && matches(collectDocumentData()) ? runOneClickFiling() : changed());
+      dialog.close();
+      setStatus(gmail ? 'Gmail 已寄出，正在接續一鍵簽辦…' : '校網公告已發佈，正在接續一鍵簽辦…');
+      download.then(() => previewDrafts.get(dialog) === expectedDraft && validVersion() && matches(collectDocumentData()) ? runOneClickFiling() : changed());
       reply(null, { ok: true });
       return;
     }
@@ -1141,22 +1152,59 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         const checkSource = () => {
           if (!source || source !== previewDrafts.get(dialog) ||
               source.browserFolder !== (browserSources.get(selectedDirectoryHandle) || '')) {
+            for (const id of browserReadSnapshots.keys()) releaseSnapshot(id);
             throw new Error('瀏覽器資料夾已變更，請重新開啟預覽。');
           }
         };
         checkSource();
-        const result = await browserArchiveFiles(data, reading ? filename : undefined, expectedSubFolder);
-        checkSource();
-        if (reading) {
-          const bytes = new Uint8Array(result.buffer);
-          if (gmail && bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
-          let binary = '';
-          for (let offset = 0; offset < bytes.length; offset += 32768) {
-            binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
-          }
-          return reply(suffix, { ok: true, name: result.name, size: bytes.length, mime: result.mime, base64: btoa(binary) });
+        if (listing) {
+          const result = await browserArchiveFiles(data, undefined, expectedSubFolder);
+          checkSource();
+          return reply(suffix, result);
         }
-        reply(suffix, result);
+        const offset = gmail ? payload?.offset ?? 0 : 0;
+        const chunkBytes = gmail ? payload?.chunkBytes ?? CHUNK_RAW_BYTES : undefined;
+        if (gmail && (!Number.isSafeInteger(offset) || offset < 0 ||
+            !Number.isSafeInteger(chunkBytes) || chunkBytes < 1 || chunkBytes > CHUNK_RAW_BYTES)) {
+          throw new Error('附件分段範圍錯誤。');
+        }
+        let readId;
+        let snapshot;
+        if (offset > 0) {
+          readId = payload.readId;
+          snapshot = browserReadSnapshots.get(readId);
+          if (snapshot && snapshot.source !== source) {
+            releaseSnapshot(readId);
+            throw new Error('附件來源已變更，請重新掃描。');
+          }
+          if (!snapshot || snapshot.name !== filename || snapshot.expectedSubFolder !== expectedSubFolder ||
+              offset >= snapshot.size) {
+            throw new Error('附件讀取快照無效，請重新掃描。');
+          }
+        } else {
+          const result = await browserArchiveFiles(data, filename, expectedSubFolder);
+          checkSource();
+          const bytes = new Uint8Array(result.buffer);
+          if (gmail && bytes.length > 50 * 1024 * 1024) throw new Error('單一附件不可超過 50 MB。');
+          snapshot = { bytes, name: result.name, size: bytes.length, mime: result.mime, expectedSubFolder, source };
+        }
+        const { bytes: full, name, size, mime } = snapshot;
+        const bytes = full.subarray(offset, offset + (chunkBytes ?? size));
+        const done = offset + bytes.length >= size;
+        if (done) {
+          releaseSnapshot(readId);
+        } else if (offset === 0) {
+          if (browserReadSnapshots.size >= 4) releaseSnapshot(browserReadSnapshots.keys().next().value);
+          readId = crypto.randomUUID();
+          snapshot.timer = setTimeout(() => releaseSnapshot(readId), 60000);
+          browserReadSnapshots.set(readId, snapshot);
+        }
+        let binary = '';
+        for (let index = 0; index < bytes.length; index += 32768) {
+          binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
+        }
+        return reply(suffix, { ok: true, name, size, mime, base64: btoa(binary),
+          ...(gmail && { offset, chunkSize: bytes.length, done, readId }) });
       } catch (error) {
         reply(suffix, reading ? { ok: false, error: error.message } : { files: [], error: error.message });
       }
