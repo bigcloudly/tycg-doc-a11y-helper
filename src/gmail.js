@@ -13,7 +13,9 @@ let composing = false;
 let queuedDraft;
 let queuedReopen;
 let sessionToken;
+let currentDraftVersion = 0;
 let sessionRead = 0;
+let appliedRead = 0;
 let scanVersion = 0;
 
 function checked(id) {
@@ -161,26 +163,36 @@ window.addEventListener('message', async event => {
   const key = 'gmailDraft:' + data.sessionToken;
   const version = ++sessionRead;
   const session = (await chrome.storage.session.get(key))[key];
-  if (version !== sessionRead || session?.origin !== event.origin || !session.draft) return;
+  if (session?.origin !== event.origin || !session.draft ||
+      (sessionToken && sessionToken !== data.sessionToken)) return;
+  const draftVersion = session.draftVersion ?? 1;
+  const pending = queuedDraft || queuedReopen;
+  const latestVersion = pending?.draftVersion ?? currentDraftVersion;
+  if (draftVersion < latestVersion || (draftVersion === latestVersion && version < appliedRead)) return;
+  appliedRead = version;
   sessionToken = data.sessionToken;
   parentOrigin = session.origin;
-  const reopen = session.reopen && Boolean(queuedDraft || draft);
+  const current = pending?.draft ?? draft;
+  const reopen = session.reopen === true && draftVersion === latestVersion &&
+    current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
   if (composing) {
-    if (reopen) {
-      queuedReopen = session.draft;
-      if (queuedDraft?.documentNo === queuedReopen.documentNo) queuedDraft = queuedReopen;
+    const next = { draft: session.draft, draftVersion };
+    if (reopen && !queuedDraft) {
+      queuedReopen = next;
     } else {
-      queuedDraft = session.draft;
+      queuedDraft = next;
       queuedReopen = undefined;
     }
     return;
   }
-  applyDraftMessage(session.draft, reopen);
+  applyDraftMessage(session.draft, reopen, draftVersion);
 });
 
-function applyDraftMessage(next, reopen) {
-  if (reopen && draft?.documentNo !== next.documentNo) return;
+function applyDraftMessage(next, reopen, nextVersion) {
+  reopen = reopen && nextVersion === currentDraftVersion &&
+    draft?.documentNo === next.documentNo && draft?.title === next.title;
   draft = next;
+  currentDraftVersion = nextVersion;
   archive = { files: [], folder: '', sourceKey: '' };
   $('archive-files').replaceChildren();
   updateSummary();
@@ -432,7 +444,7 @@ $('compose').onclick = async () => {
     const next = queuedDraft || queuedReopen;
     const reopen = !queuedDraft;
     queuedDraft = queuedReopen = undefined;
-    if (next) applyDraftMessage(next, reopen);
+    if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);
   }
 };
 

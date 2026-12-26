@@ -237,7 +237,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+  for (const scenario of ['split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const useInput = scenario !== 'drop';
     const signature = { textContent: '簽名' };
@@ -246,19 +246,24 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let checks = 0;
     const clock = t.mock.method(Date, 'now', () => {
       if (!attached.length) return 0;
-      return ++ticks * (['timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
+      return ++ticks * (['split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
     });
     const chips = [];
     const events = [];
     const field = () => ({ value: '', focus() {}, blur() {}, dispatchEvent(event) { events.push(event.type); } });
     const row = { querySelector: () => null, querySelectorAll: () => chips, getAttribute: () => 'To' };
-    const recipient = { ...field(), closest: () => row, getAttribute: () => 'To', matches: () => true };
+    const recipient = { ...field(), isConnected: true, closest: () => row, getAttribute: () => 'To', matches: () => true };
     const cc = { ...recipient, getAttribute: () => 'Cc' };
     const bcc = { ...recipient, getAttribute: () => '密件副本' };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
         if (scenario === 'account') location.href = 'https://mail.google.com/mail/u/1/';
         if (scenario === 'detached') box.isConnected = false;
+        if (scenario === 'input-detached') recipient.isConnected = false;
+        if (scenario === 'recipient-window') {
+          subjects.push({ ...subject });
+          return;
+        }
         const address = recipient.value;
         chips.push({ getAttribute: key => key === 'email' ? address : null });
       }
@@ -282,9 +287,17 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       attached.push(...input.files);
     };
     body.isConnected = true;
+    const filename = {
+      contains: () => false,
+      getAttribute: () => scenario === 'wrong-file' ? '其他.pdf' : '附件.txt'
+    };
+    const remove = scenario === 'input' ? filename : {};
+    filename.parentElement = {
+      contains: node => node === filename || (scenario !== 'split' && node === remove)
+    };
     const box = {
       isConnected: true,
-      contains: field => field === subject || field === body,
+      contains: field => field === subject || field === body || field === recipient,
       querySelector(selector) {
         if (selector.includes('移除附件') && scenario === 'existing') return {};
         if (selector.includes('progressbar')) return scenario === 'late-progress' && checks ? {} : null;
@@ -295,14 +308,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       get innerText() { return (scenario === 'error' || (scenario === 'late-error' && checks)) && attached.length ? '上傳失敗' : ''; },
       querySelectorAll(selector) {
         if (selector.includes('peoplekit')) return [cc, bcc, recipient];
-        if (selector.includes('移除附件')) return scenario === 'timeout' ? [] : attached;
+        if (selector.includes('移除附件')) return !attached.length || ['timeout', 'no-button'].includes(scenario) ? [] : [remove];
         if (selector.includes('data-filename') && !['missing', 'timeout'].includes(scenario) && attached.length) {
           checks++;
-          return [{ getAttribute: () => scenario === 'wrong-file' ? '其他.pdf' : '附件.txt' }];
+          if (scenario === 'upload-window') subjects.push({ ...subject });
+          return [filename];
         }
         return [];
       }
     };
+    filename.parentElement.parentElement = box;
     const subject = { ...field(), isConnected: true, closest: () => box, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
     const subjects = [previous];
@@ -313,8 +328,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     };
     const action = compose({ title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: [{ name: '附件.txt', base64: 'YWJj', size: 3 }] }, page);
-    if (['multiple', 'account', 'detached'].includes(scenario)) {
-      await assert.rejects(action, /多個|切換帳號|視窗已變更/);
+    if (['recipient-window', 'input-detached', 'multiple', 'account', 'detached'].includes(scenario)) {
+      await assert.rejects(action, /多個|切換帳號|視窗已變更|輸入欄已移出/);
       assert.equal(subject.value, '');
       assert.equal(body.textContent, undefined);
       assert.equal(attached.length, 0);
@@ -324,7 +339,9 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     if (['body', 'existing'].includes(scenario)) {
       await assert.rejects(action, /已有草稿/);
       assert.equal(subject.value, '');
-    } else if (['error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
+    } else if (scenario === 'upload-window') {
+      await assert.rejects(action, /視窗已變更/);
+    } else if (['split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
       await assert.rejects(action, /無法確認 Gmail 是否已掛載所有附件/);
     } else {
       await action;
@@ -351,11 +368,11 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   const sessionToken = crypto.randomUUID();
   const parent = {};
   const file = { name: 'sample.pdf', size: 1 };
-  const draft = { documentNo: '11500001', browserFolder: 'old' };
-  const session = { origin, reopen: true, draft: { ...draft, browserFolder: 'new' } };
+  const draft = { title: '原主旨', documentNo: '11500001', browserFolder: 'old' };
+  const session = { origin, draftVersion: 1, reopen: true, draft: { ...draft, browserFolder: 'new' } };
   let cleared = false;
   const context = vm.createContext({
-    parent, draft, composing: true, sessionRead: 0, sessionToken, queuedDraft: undefined,
+    parent, draft, composing: true, currentDraftVersion: 1, appliedRead: 0, sessionRead: 0, sessionToken, queuedDraft: undefined,
     queuedReopen: undefined, parentOrigin: origin, file,
     archive: { files: [file], folder: '', sourceKey: 'browser:old' },
     window: { addEventListener: (_, listener) => { context.receive = listener; } },
@@ -369,11 +386,41 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   await context.receive({ source: parent, origin, data });
   assert.equal(context.queuedReopen, undefined);
   await context.receive({ source: parent, origin, data: { ...data, sessionToken } });
-  assert.equal(context.queuedReopen.browserFolder, 'new');
+  assert.equal(context.queuedReopen.draft.browserFolder, 'new');
   assert.equal(context.draft.browserFolder, 'old');
-  vm.runInContext(script.slice(script.indexOf('    const next = queuedDraft'), script.indexOf('if (next) applyDraftMessage(next, reopen);', script.indexOf('    const next = queuedDraft')) + 'if (next) applyDraftMessage(next, reopen);'.length), context);
+  vm.runInContext(script.slice(script.indexOf('    const next = queuedDraft'), script.indexOf('if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);', script.indexOf('    const next = queuedDraft')) + 'if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);'.length), context);
   assert.equal(context.draft.browserFolder, 'new');
   assert.equal(context.archive.sourceKey, '');
+  const event = { source: parent, origin, data: { ...data, sessionToken } };
+  context.composing = false;
+  let resets = 0;
+  Object.assign(context, {
+    tidyTitle: title => title, setBody: () => { resets++; }, status: {},
+    $: () => ({ replaceChildren() {}, click() {} })
+  });
+  session.draft = { ...draft, title: '新主旨' };
+  await context.receive(event);
+  assert.equal(resets, 1);
+  let finishOld;
+  context.chrome.storage.session.get = key => new Promise(resolve => {
+    finishOld = () => resolve({ [key]: { ...session, draftVersion: 1, draft } });
+  });
+  const oldRead = context.receive(event);
+  session.draftVersion = 2;
+  session.draft = { ...session.draft, browserFolder: 'latest' };
+  context.chrome.storage.session.get = async key => ({ [key]: session });
+  await context.receive(event);
+  finishOld();
+  await oldRead;
+  assert.equal(resets, 2);
+  assert.equal(context.draft.browserFolder, 'latest');
+  context.composing = true;
+  session.draftVersion = 3;
+  await context.receive(event);
+  session.draft = { ...session.draft, browserFolder: 'queued' };
+  await context.receive(event);
+  assert.equal(context.queuedDraft.draft.browserFolder, 'queued');
+  assert.equal(context.queuedDraft.draftVersion, 3);
   assert.equal(cleared, true);
   await assert.rejects(context.readArchiveFile(file, ''), /附件來源已變更/);
 });
@@ -405,4 +452,8 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   const updated = { ...draft, browserFolder: 'new' };
   await register({ draft: updated, sessionToken, reopen: true }, sender);
   assert.equal(records['gmailDraft:' + sessionToken].draft, updated);
+  assert.equal(records['gmailDraft:' + sessionToken].draftVersion, 1);
+  await assert.rejects(register({ draft: { ...draft, title: '不同主旨' }, sessionToken, reopen: true }, sender), /失效/);
+  await register({ draft, sessionToken }, sender);
+  assert.equal(records['gmailDraft:' + sessionToken].draftVersion, 2);
 });

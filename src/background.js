@@ -57,14 +57,16 @@ async function registerGmailDraft(message, sender) {
   const key = 'gmailDraft:' + token;
   const owner = [sender.tab.id, sender.frameId, sender.documentId].join(':');
   const origin = new URL(sender.url).origin;
+  let draftVersion = 1;
   if (sessionToken != null) {
     const previous = (await chrome.storage.session.get(key))[key];
     if (previous?.owner !== owner || previous.origin !== origin ||
-        (reopen && previous.draft.documentNo !== draft.documentNo)) {
+        (reopen === true && (previous.draft.documentNo !== draft.documentNo || previous.draft.title !== draft.title))) {
       throw new Error('Gmail 工作階段已失效。');
     }
+    draftVersion = reopen === true ? previous.draftVersion : (previous.draftVersion || 1) + 1;
   }
-  await chrome.storage.session.set({ [key]: { owner, origin, draft, reopen: reopen === true } });
+  await chrome.storage.session.set({ [key]: { owner, origin, draft, draftVersion, reopen: reopen === true } });
   return { ok: true, sessionToken: token };
 }
 

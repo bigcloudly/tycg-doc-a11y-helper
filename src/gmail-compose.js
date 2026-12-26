@@ -20,9 +20,11 @@
     throw new Error(message);
   }
 
-  function setValue(field, value) {
+  function setValue(field, value, check) {
     field.focus();
+    check();
     field.value = value;
+    check();
     field.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
   }
 
@@ -60,10 +62,26 @@
     }
     if (box.querySelector('[role="progressbar"], [aria-busy="true"], [aria-label*="上傳中"], [aria-label*="Uploading" i]')) return false;
     const controls = box.querySelectorAll(removeSelector);
-    if (controls.length && controls.length !== files.length) return false;
+    const fileNodes = box.querySelectorAll(fileSelector);
+    if (controls.length !== files.length || fileNodes.length !== files.length) return false;
+    const matched = new Set();
+    for (const node of fileNodes) {
+      let row = node;
+      while (row && row !== box) {
+        const buttons = [...controls].filter(button => row === button || row.contains(button));
+        if (buttons.length) {
+          if (buttons.length !== 1 || matched.has(buttons[0]) ||
+              [...fileNodes].some(other => other !== node && row.contains(other))) return false;
+          matched.add(buttons[0]);
+          break;
+        }
+        row = row.parentElement;
+      }
+      if (!row || row === box) return false;
+    }
     const mounted = box.querySelector('input[name="attach"]')?.files;
     if (mounted?.length && mounted.length !== files.length) return false;
-    const names = [...box.querySelectorAll(fileSelector)]
+    const names = [...fileNodes]
       .map(el => el.getAttribute('data-filename') || el.getAttribute('download') || el.textContent.trim());
     if (names.length !== files.length) return false;
     return files.every(file => {
@@ -100,9 +118,10 @@
       const button = await waitFor(() => page.querySelector('[gh="cm"]'), '找不到 Gmail 撰寫按鈕，請確認已登入。');
       button.click();
     }
+    const candidateSubjects = () => subjects().filter(field =>
+      (useOpened || !previous.has(field)) && field.getClientRects().length);
     const subject = await waitFor(() => {
-      const candidates = subjects().filter(field =>
-        (useOpened || !previous.has(field)) && field.getClientRects().length);
+      const candidates = candidateSubjects();
       if (candidates.length > 1) throw new Error('偵測到多個 Gmail 撰寫視窗。');
       return candidates[0];
     }, 'Gmail 撰寫視窗尚未開啟，請確認已登入。');
@@ -111,6 +130,8 @@
     const body = await waitFor(() => box.querySelector(bodySelector), '找不到 Gmail 郵件內文欄位。');
     function checkTarget() {
       if (!helper.isDefaultGmailTab(location.href)) throw new Error('Gmail 已切換帳號，請重新帶入。');
+      const candidates = candidateSubjects();
+      if (candidates.length !== 1 || candidates[0] !== subject) throw new Error('Gmail 撰寫視窗已變更。');
       if (!box.isConnected || !subject.isConnected || !body.isConnected ||
           !box.contains(subject) || !box.contains(body)) throw new Error('Gmail 撰寫視窗已變更。');
     }
@@ -129,16 +150,23 @@
     const expected = new Set();
     for (const email of recipients) {
       const { input } = await waitFor(findTo, missingTo);
-      checkTarget();
-      setValue(input, email);
+      const checkInput = () => {
+        checkTarget();
+        if (!input.isConnected || !box.contains(input)) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
+      };
+      checkInput();
+      setValue(input, email, checkInput);
+      checkInput();
       for (const type of ['keydown', 'keypress', 'keyup']) {
         input.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13,
           which: 13, bubbles: true, cancelable: true }));
+        checkInput();
       }
       input.blur();
-      checkTarget();
+      checkInput();
       expected.add(email.toLowerCase());
       await waitFor(() => {
+        checkInput();
         const target = findTo();
         if (!target) return false;
         const actual = toAddresses(target.row);
@@ -146,7 +174,7 @@
       }, 'Gmail 未確認收件人，請檢查撰寫視窗。');
     }
     checkTarget();
-    setValue(subject, title);
+    setValue(subject, title, checkTarget);
     checkTarget();
     body.focus();
     const signature = body.querySelector('.gmail_signature');

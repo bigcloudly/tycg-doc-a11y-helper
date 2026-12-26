@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 五項複審修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：完成受信任工作階段綁定與完整目錄名稱驗證、公告快照身分核對、Gmail 附件連續穩定確認、視窗與帳號重驗、重開事件排隊與來源綁定；通過 8 檔 JS 語法、70/70 Node 單元測試、16/16 Python 測試與 Edge 冒煙測試。
-- 關鍵檔案／環境：`src/background.js`、`src/content.js`、`src/gmail.js`、`src/gmail-helper.js`、`src/gmail-compose.js`、`tests/gmail.test.cjs`
+- 目前階段：Phase 1 三項收斂修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
+- 剛完成項目：完成附件檔名與移除按鈕 1 對 1 容器配對、持續重驗唯一撰寫視窗與輸入欄歸屬、單調遞增 `draftVersion` 防重開覆寫；通過 8 檔 JS 語法檢查、73/73 Node 單元測試、16/16 Python 測試與 Edge 冒煙測試。
+- 關鍵檔案／環境：`src/background.js`、`src/gmail.js`、`src/gmail-compose.js`、`tests/gmail.test.cjs`
 - 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
 - 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）
