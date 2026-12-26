@@ -11,6 +11,7 @@
   "permissions": [
     "downloads",
     "storage",
+    "alarms",
     "tabs",
     "debugger",
     "scripting"

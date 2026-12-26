@@ -65,8 +65,31 @@ function clearGmailTab(tabId, url) {
 
 chrome.tabs?.onRemoved?.addListener(tabId => clearGmailTab(tabId));
 chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'loading') return clearGmailTab(tabId);
   if (changeInfo.url) return clearGmailTab(tabId, changeInfo.url);
 });
+
+if (chrome.alarms) {
+  const alarmName = 'cleanGmailDrafts';
+  chrome.alarms.create(alarmName, { periodInMinutes: 30 });
+  chrome.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name === alarmName) return clearGmailTab();
+  });
+  chrome.runtime.onStartup?.addListener(() => clearGmailTab());
+}
+
+async function clearGmailDraft(token, sender) {
+  if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
+      typeof token !== 'string' || !/^[a-f0-9-]{36}$/.test(token)) return { ok: false };
+  const key = 'gmailDraft:' + token;
+  const owner = [sender.tab.id, sender.frameId, sender.documentId].join(':');
+  return queueGmailStorage(async () => {
+    const record = (await chrome.storage.session.get(key))[key];
+    if (record?.owner !== owner) return { ok: false };
+    await chrome.storage.session.remove(key);
+    return { ok: true };
+  });
+}
 
 async function registerGmailDraft(message, sender) {
   const allowed = /^https:\/\/(edms|odis)\.tycg\.gov\.tw\//;
@@ -131,6 +154,10 @@ async function registerGmailDraft(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'CLEAR_GMAIL_DRAFT') {
+    clearGmailDraft(message.sessionToken, sender).then(sendResponse, replyFailed(sendResponse));
+    return true;
+  }
   if (message?.type === 'REGISTER_GMAIL_DRAFT') {
     registerGmailDraft(message, sender).then(sendResponse, replyFailed(sendResponse));
     return true;

@@ -942,7 +942,13 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
     return;
   }
   const dialog = document.createElement('dialog');
-  if (gmail) gmailSessions.set(dialog, await registerGmailPreview(draft));
+  if (gmail) {
+    gmailSessions.set(dialog, await registerGmailPreview(draft));
+    window.addEventListener('pagehide', () => {
+      const { sessionToken } = gmailSessions.get(dialog);
+      sendMessage({ type: 'CLEAR_GMAIL_DRAFT', sessionToken }).catch(() => {});
+    });
+  }
   dialog.id = id;
   previewDrafts.set(dialog, draft);
   dialog.setAttribute('aria-labelledby', 'tycg-' + kind + '-heading');

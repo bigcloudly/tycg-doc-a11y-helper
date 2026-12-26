@@ -655,3 +655,29 @@ test('sync update refuses an edit form that belongs to another announcement', as
     { title: '我的公告', html: '<p>內容</p>', tags: [], groups: [] }, [], '我的公告'), /別人的公告/);
   assert.equal(fetchCalls.filter(call => call.init?.method === 'POST').length, 0);
 });
+
+test('同步期間切換公文保留新附件及發佈狀態', async () => {
+  for (const stage of ['authorize', 'updatePublishedDirectly']) {
+    const { context, elements } = createHarness();
+    const run = code => vm.runInContext(code, context);
+    run('applyDraft({ title: "舊公告" }); lastPublished = { editUrl: "old", title: "舊公告" }');
+    context.authorize = async () => {};
+    context.announcementEntry = () => new URL(ENTRY);
+    context.prepareHtml = () => ({ html: '', warnings: [] });
+    context.updatePublishedDirectly = () => assert.fail('不可送出舊公告');
+    const published = { editUrl: 'new', title: '新公告' };
+    context[stage] = async () => {
+      run('applyDraft({ title: "新公告" })');
+      elements.get('manual-files').value = 'new.pdf';
+      if (stage === 'updatePublishedDirectly') {
+        context.published = published;
+        run('lastPublished = published');
+      }
+      return {};
+    };
+    await elements.get('sync-update').click();
+    assert.equal(elements.get('manual-files').value, 'new.pdf');
+    assert.equal(run('lastPublished'), stage === 'authorize' ? null : published);
+    if (stage === 'authorize') assert.match(elements.get('status').textContent, /公文已切換/);
+  }
+});

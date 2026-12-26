@@ -1279,8 +1279,12 @@ if ($('publish')) handle('publish',async()=>{
   report(`公告已直接發佈完成（未切換分頁）${result.attachmentCount ? `，共附檔 ${result.attachmentCount} 個` : ''}${fixedUrls ? `，並已將 ${fixedUrls} 個裸網址改成連結` : ''}！${editUrl ? ' 若需修改內容，直接於上方編輯後按「一鍵同步更新已發佈公告」即可。' : ''}${result.url ? `\n公告網址：${result.url}` : ''}`);
 });
 if ($('sync-update')) handle('sync-update', async () => {
-  if (!lastPublished?.editUrl) throw new Error('找不到剛發佈的公告編號，請按「查看已發佈公告」前往學校網站修改。');
-  const url = await authorize();
+  const syncDraft = currentDraftMeta;
+  const syncPublished = lastPublished;
+  const unchanged = () => syncDraft === currentDraftMeta && syncPublished === lastPublished;
+  if (!syncPublished?.editUrl) throw new Error('找不到剛發佈的公告編號，請按「查看已發佈公告」前往學校網站修改。');
+  await authorize();
+  if (!unchanged()) throw new Error('公文已切換，已停止同步更新。');
   const entry = announcementEntry();
   if (!$('title').value.trim()) throw new Error('請輸入公告標題。');
   autoFixBareUrls();
@@ -1290,15 +1294,19 @@ if ($('sync-update')) handle('sync-update', async () => {
   const attachments = manualInput?.files?.length
     ? [...manualInput.files].map(file => ({ name: file.name, blob: file }))
     : [];
-  const updated = await updatePublishedDirectly(lastPublished.editUrl, entry, {
+  if (!unchanged()) throw new Error('公文已切換，已停止同步更新。');
+  const updated = await updatePublishedDirectly(syncPublished.editUrl, entry, {
     title: $('title').value.trim(),
     html: data.html,
     tags: selected('tags'),
     groups: selected('groups')
-  }, attachments, lastPublished.title);
-  lastPublished = { ...lastPublished, title: $('title').value.trim() };
+  }, attachments, syncPublished.title);
+  if (!unchanged()) return;
+  const published = { ...syncPublished, title: $('title').value.trim() };
+  lastPublished = published;
   clearManualFiles();
   await persistLastChoice();
+  if (syncDraft !== currentDraftMeta || published !== lastPublished) return;
   report(`已將修改後的內容一鍵同步更新至學校網站！${updated.url ? `\n公告網址：${updated.url}` : ''}`);
 });
 if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () => {

@@ -163,7 +163,12 @@ window.addEventListener('message', async event => {
   const key = 'gmailDraft:' + data.sessionToken;
   const version = ++sessionRead;
   const session = (await chrome.storage.session.get(key))[key];
-  if (session?.origin !== event.origin || !session.draft ||
+  if (!session || !(typeof session.expiresAt === 'number' && session.expiresAt > Date.now())) {
+    if (session) chrome.storage.session.remove(key).catch(() => {});
+    status.textContent = 'Gmail 草稿已逾時，請重新從公文頁面開啟。';
+    return;
+  }
+  if (session.origin !== event.origin || !session.draft ||
       (sessionToken && sessionToken !== data.sessionToken)) return;
   const draftVersion = session.draftVersion ?? 1;
   const pending = queuedDraft || queuedReopen;

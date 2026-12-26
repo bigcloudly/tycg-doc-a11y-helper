@@ -373,10 +373,10 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   const parent = {};
   const file = { name: 'sample.pdf', size: 1 };
   const draft = { title: '原主旨', documentNo: '11500001', browserFolder: 'old' };
-  const session = { origin, draftVersion: 1, reopen: true, draft: { ...draft, browserFolder: 'new' } };
+  const session = { origin, expiresAt: Date.now() + 60000, draftVersion: 1, reopen: true, draft: { ...draft, browserFolder: 'new' } };
   let cleared = false;
   const context = vm.createContext({
-    parent, draft, composing: true, currentDraftVersion: 1, appliedRead: 0, sessionRead: 0, sessionToken, queuedDraft: undefined,
+    status: {}, parent, draft, composing: true, currentDraftVersion: 1, appliedRead: 0, sessionRead: 0, sessionToken, queuedDraft: undefined,
     queuedReopen: undefined, parentOrigin: origin, file,
     archive: { files: [file], folder: '', sourceKey: 'browser:old' },
     window: { addEventListener: (_, listener) => { context.receive = listener; } },
@@ -396,6 +396,16 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   assert.equal(context.draft.browserFolder, 'new');
   assert.equal(context.archive.sourceKey, '');
   const event = { source: parent, origin, data: { ...data, sessionToken } };
+  const expired = { ...session, expiresAt: Date.now(), draftVersion: 99 };
+  const storage = context.chrome.storage.session;
+  storage.get = async key => ({ [key]: expired });
+  let removed;
+  storage.remove = async key => { removed = key; };
+  await context.receive(event);
+  assert.equal(removed, 'gmailDraft:' + sessionToken);
+  assert.match(context.status.textContent, /逾時/);
+  assert.equal(context.queuedReopen, undefined);
+  storage.get = async key => ({ [key]: session });
   context.composing = false;
   let resets = 0;
   Object.assign(context, {
@@ -436,7 +446,10 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   const root = 'D:\\archive';
   const context = vm.createContext({
     crypto, URL, GmailHelper: helper,
-    chrome: { runtime: { id: 'extension' }, tabs: {
+    chrome: { alarms: {
+      create: name => { listeners.name = name; },
+      onAlarm: { addListener: fn => { listeners.alarm = fn; } }
+    }, runtime: { id: 'extension' }, tabs: {
       onRemoved: { addListener: fn => { listeners.removed = fn; } },
       onUpdated: { addListener: fn => { listeners.updated = fn; } }
     }, storage: {
@@ -444,7 +457,7 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
       session: {
         get: async () => ({ ...records }),
         set: async values => Object.assign(records, values),
-        remove: async keys => { for (const key of keys) delete records[key]; }
+        remove: async keys => { for (const key of [keys].flat()) delete records[key]; }
       }
     } }
   });
@@ -490,5 +503,18 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   await listeners.removed(1);
   assert.equal(Object.keys(records).length, 2);
   await listeners.updated(2, { url: url + '/next' });
+  assert.deepEqual(Object.keys(records), ['other']);
+  const { sessionToken: token } = await register({ draft }, sender);
+  const key = 'gmailDraft:' + token;
+  await context.clearGmailDraft(token, { ...sender, frameId: 1 });
+  assert.ok(records[key]);
+  await context.clearGmailDraft(token, sender);
+  assert.equal(records[key], undefined);
+  await register({ draft }, sender);
+  records['gmailDraft:expired'] = { expiresAt: now };
+  await listeners.alarm({ name: listeners.name });
+  assert.equal(records['gmailDraft:expired'], undefined);
+  assert.equal(Object.keys(records).length, 2);
+  await listeners.updated(1, { status: 'loading', url });
   assert.deepEqual(Object.keys(records), ['other']);
 });
