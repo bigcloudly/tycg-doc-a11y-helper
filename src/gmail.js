@@ -13,6 +13,8 @@ let composing = false;
 let queuedDraft;
 let queuedReopen;
 let sessionToken;
+let sessionExpiresAt;
+let sessionOrigin;
 let currentDraftVersion = 0;
 let sessionRead = 0;
 let appliedRead = 0;
@@ -176,6 +178,8 @@ window.addEventListener('message', async event => {
   if (draftVersion < latestVersion || (draftVersion === latestVersion && version < appliedRead)) return;
   appliedRead = version;
   sessionToken = data.sessionToken;
+  sessionExpiresAt = session.expiresAt;
+  sessionOrigin = session.origin;
   parentOrigin = session.origin;
   const current = pending?.draft ?? draft;
   const reopen = session.reopen === true && draftVersion === latestVersion &&
@@ -418,7 +422,27 @@ $('compose').onclick = async () => {
   if (composing) return;
   composing = true;
   $('compose').disabled = true;
+  const read = sessionRead;
+  const expired = '草稿已逾期或清除，請重新開啟公文。';
+  const updated = '草稿已更新，請重新確認後再帶入 Gmail。';
+  function checkDraft() {
+    if (!sessionToken || !(sessionExpiresAt > Date.now())) throw new Error(expired);
+    if (queuedDraft || queuedReopen || read !== sessionRead || appliedRead !== sessionRead) {
+      throw new Error(updated);
+    }
+  }
+  async function verifySession() {
+    checkDraft();
+    const key = 'gmailDraft:' + sessionToken;
+    const session = (await chrome.storage.session.get(key))[key];
+    checkDraft();
+    if (!session?.draft || !(session.expiresAt > Date.now())) throw new Error(expired);
+    if (session.origin !== sessionOrigin || session.expiresAt !== sessionExpiresAt ||
+        (session.draftVersion ?? 1) !== currentDraftVersion) throw new Error(updated);
+  }
   try {
+    await verifySession();
+    checkDraft();
     const title = $('title').value.trim();
     if (!title || /[\x00-\x1f\x7f]/.test(title)) throw new Error('請填寫有效的郵件主旨。');
     const recipients = selectedRecipients();
@@ -440,17 +464,31 @@ $('compose').onclick = async () => {
       return;
     }
     status.textContent = '正在準備 Gmail 撰寫視窗…';
-    if (!await chrome.permissions.request({ origins: [gmailOrigin] })) throw new Error('請允許存取 Gmail 網頁。');
+    const allowed = await chrome.permissions.request({ origins: [gmailOrigin] });
+    checkDraft();
+    if (!allowed) throw new Error('請允許存取 Gmail 網頁。');
     const { tabId, newTab } = await openGmail();
+    checkDraft();
     const attachments = [];
-    for (const file of files) attachments.push(await readArchiveFile(file, archive.folder));
-    for (const file of manual) attachments.push(await encodeFile(file));
+    for (const file of files) {
+      attachments.push(await readArchiveFile(file, archive.folder));
+      checkDraft();
+    }
+    for (const file of manual) {
+      attachments.push(await encodeFile(file));
+      checkDraft();
+    }
     await checkGmailTab(tabId);
+    checkDraft();
     await chrome.scripting.executeScript({ target: { tabId }, files: ['src/gmail-helper.js', 'src/gmail-compose.js'] });
     await checkGmailTab(tabId);
+    checkDraft();
+    await verifySession();
+    checkDraft();
     const result = await chrome.tabs.sendMessage(tabId, {
       type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab }
     });
+    checkDraft();
     if (!result?.ok) throw new Error(result?.error || '無法帶入 Gmail 撰寫視窗。');
     status.textContent = '已帶入 Gmail 撰寫視窗，請確認收件人、內容與附件後手動點擊傳送';
   } catch (error) {
@@ -461,7 +499,10 @@ $('compose').onclick = async () => {
     const next = queuedDraft || queuedReopen;
     const reopen = !queuedDraft;
     queuedDraft = queuedReopen = undefined;
-    if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);
+    if (next) {
+      applyDraftMessage(next.draft, reopen, next.draftVersion);
+      status.textContent = updated;
+    }
   }
 };
 

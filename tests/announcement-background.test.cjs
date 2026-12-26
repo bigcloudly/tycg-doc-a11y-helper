@@ -819,6 +819,10 @@ for (const manual of [false, true]) {
     h.context.fetch = () => new Promise(resolve => { finish = resolve; });
     const input = h.elements.get('ocr-file-input');
     input.files = [{ name: 'a.png' }];
+    if (manual) {
+      h.elements.get('archive-files').hidden = true;
+      await h.elements.get('ocr-insert').click();
+    }
     const pending = manual ? input.dispatch('change') : h.elements.get('ocr-insert').click();
     await until(() => finish);
     h.context.applyDraft({ title: '\u65b0\u516c\u544a', html: '<p>\u65b0\u5167\u5bb9</p>' });
@@ -849,4 +853,77 @@ test('missing or mismatched approval blocks local list, read and OCR', async () 
     await h.elements.get('ocr-insert').click();
     assert.deepEqual(calls, []);
   }
+});
+
+test('授權期間切換公文會停止發佈', async () => {
+  const h = createHarness();
+  let grant;
+  h.context.authorize = () => new Promise(resolve => { grant = resolve; });
+  h.context.announcementEntry = () => assert.fail('授權後不可繼續讀取新公告');
+  const pending = h.elements.get('publish').click();
+  await until(() => grant);
+  h.context.applyDraft({ title: '新公告' });
+  grant(new URL(SITE));
+  await pending;
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.elements.get('status').textContent, '');
+});
+
+test('下載期間重開並變更路徑會取消舊輪次並重新列檔', async () => {
+  const h = folderHarness({ files: [{ name: testDraft.mergedFilename, size: 9, ext: '.pdf' }] });
+  await pause(30);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => h.parentMessages.some(m => m.type === 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS'));
+  const previous = vm.runInContext('currentDraftMeta', h.context);
+  const folder = testDraft.archiveFolder + '-new';
+  h.context.fetch = async () => ({ ok: true, json: async () => ({
+    folder, files: [{ name: 'new.pdf', size: 10, ext: '.pdf' }]
+  }) });
+  assert.equal(vm.runInContext('attachmentsBusy', h.context), vm.runInContext('DOWNLOADING', h.context));
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder: folder });
+  await until(() => listed(h)['new.pdf']);
+  assert.equal(previous.archiveFolder, testDraft.archiveFolder);
+  assert.equal(vm.runInContext('resolvedArchiveFolder', h.context), folder);
+});
+
+test('同根目錄其他公文的附件被拒，日期前綴可不同', async () => {
+  const h = createHarness({ storage: { archiveRootFolder: testDraft.rootFolder } });
+  for (const identity of [{ archiveFolder: testDraft.archiveFolder }, { expectedArchiveName: '測試' }]) {
+    h.context.applyDraft({ rootFolder: testDraft.rootFolder, documentNo: '115001', ...identity });
+    for (const name of ['1150123-其他', '1150123-測試']) {
+      h.context.fetch = async () => ({ ok: true, json: async () => ({
+        folder: testDraft.rootFolder + '\\' + name, files: [{ name: 'file.pdf', size: 10 }]
+      }) });
+      const result = await h.context.loadArchiveAttachments();
+      assert.equal(result.files.length, name.endsWith('測試') ? 1 : 0);
+    }
+  }
+});
+
+test('OCR 選檔期間切換公文或附件輪次會捨棄檔案', async () => {
+  for (const change of ['applyDraft({title: "新公告"})', 'attachmentRun++']) {
+    const h = createHarness();
+    let called = false;
+    h.context.insertOcr = () => { called = true; };
+    await h.elements.get('ocr-insert').click();
+    vm.runInContext(change, h.context);
+    const input = h.elements.get('ocr-file-input');
+    input.files = [{ name: 'image.png' }];
+    await input.dispatch('change');
+    assert.equal(called, false);
+  }
+});
+
+test('手動附件拒絕無效檔名', async () => {
+  const h = createHarness();
+  h.elements.get('manual-files').files = [{ name: '../bad.pdf' }];
+  await assert.rejects(h.context.collectSelectedAttachments(), /附件檔名無效/);
+  h.context.authorize = async () => {};
+  h.context.announcementEntry = () => new URL(ENTRY);
+  h.context.prepareHtml = () => ({ html: '', warnings: [] });
+  h.context.updatePublishedDirectly = () => assert.fail('不可同步無效附件');
+  vm.runInContext('lastPublished = { editUrl: "old" }', h.context);
+  h.elements.get('title').value = '公告';
+  await h.elements.get('sync-update').click();
+  assert.match(h.elements.get('status').textContent, /附件檔名無效/);
 });

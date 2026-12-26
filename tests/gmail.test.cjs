@@ -197,6 +197,11 @@ test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀�
     const warnings = [];
     const context = vm.createContext({
       $: id => elements[id], status: elements.status, GmailHelper: { ...helper, sanitizeHtml: text => text },
+      sessionToken: crypto.randomUUID(), sessionRead: 1, appliedRead: 1, currentDraftVersion: 1,
+      sessionExpiresAt: Date.now() + 60000, sessionOrigin: 'https://edms.tycg.gov.tw',
+      chrome: { storage: { session: { get: async key => ({ [key]: {
+        draft: context.draft, expiresAt: context.sessionExpiresAt, origin: context.sessionOrigin
+      } }) } } },
       composing: false, scanning: false, scanError: '', queuedDraft: undefined, queuedReopen: undefined,
       draft: { mergedFilename: '合併.pdf' }, archive: { files: [file] },
       editor: { innerHTML: '內文', textContent: '內文' },
@@ -487,7 +492,9 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   await context.receive({ source: parent, origin, data: { ...data, sessionToken } });
   assert.equal(context.queuedReopen.draft.browserFolder, 'new');
   assert.equal(context.draft.browserFolder, 'old');
-  vm.runInContext(script.slice(script.indexOf('    const next = queuedDraft'), script.indexOf('if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);', script.indexOf('    const next = queuedDraft')) + 'if (next) applyDraftMessage(next.draft, reopen, next.draftVersion);'.length), context);
+  const start = script.indexOf('    const next = queuedDraft');
+  context.updated = '草稿已更新';
+  vm.runInContext(script.slice(start, script.indexOf('\n  }\n};', start)), context);
   assert.equal(context.draft.browserFolder, 'new');
   assert.equal(context.archive.sourceKey, '');
   const event = { source: parent, origin, data: { ...data, sessionToken } };
@@ -708,4 +715,57 @@ test('轉檔等待期間切換空白草稿後舊掃描停止列檔', async () =>
   wake();
   await pending;
   assert.deepEqual(calls, ['listFiles']);
+});
+
+test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿', async () => {
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  for (const scenario of ['expired', 'removed', 'updated', 'draft', 'reopen', 'removedBeforeSend', 'valid']) {
+    const origin = 'https://edms.tycg.gov.tw';
+    const sessionToken = crypto.randomUUID();
+    const parent = {};
+    const draft = { title: '原稿', documentNo: '115001', html: '內文' };
+    let session = { origin, draft, draftVersion: 1, expiresAt: Date.now() + 6 * 3600000 };
+    const elements = { compose: {}, title: { value: draft.title }, 'manual-files': { files: [] } };
+    const sent = [];
+    const context = vm.createContext({
+      parent, sessionToken, draft, currentDraftVersion: 1, sessionRead: 0, appliedRead: 0,
+      composing: false, queuedDraft: undefined, queuedReopen: undefined, scanning: false, scanError: '',
+      status: {}, gmailOrigin: 'https://mail.google.com/*', archive: { files: [] },
+      window: { addEventListener: (_, listener) => { context.receive = listener; } },
+      $: id => elements[id] ??= { replaceChildren() {}, click() {} },
+      GmailHelper: { ...helper, sanitizeHtml: text => text },
+      editor: { innerHTML: '內文', textContent: '內文' },
+      checked: () => [], selectedRecipients: () => ['a@example.com'],
+      tidyTitle: title => title, setBody() {}, updateSummary() {}, scanAttachments() {}, loadRecipients: async () => {},
+      openGmail: async () => ({ tabId: 1 }), checkGmailTab: async () => {},
+      chrome: {
+        storage: { session: { get: async key => ({ [key]: session }) } },
+        permissions: { request: async () => {
+          if (scenario === 'draft' || scenario === 'reopen') {
+            const reopen = scenario === 'reopen';
+            session = { ...session, reopen, draftVersion: reopen ? 1 : 2,
+              draft: { ...draft, title: reopen ? draft.title : '新版', browserFolder: 'new' } };
+            await receive(reopen ? 'GMAIL_REOPENED' : 'GMAIL_DRAFT');
+          }
+          return true;
+        } },
+        scripting: { executeScript: async () => { if (scenario === 'removedBeforeSend') session = undefined; } },
+        tabs: { sendMessage: async (_, message) => { sent.push(message); return { ok: true }; } }
+      }
+    });
+    const receive = type => context.receive({ source: parent, origin, data: { type, sessionToken } });
+    vm.runInContext(source.slice(source.indexOf("window.addEventListener('message'"), source.indexOf('async function helperRequest')), context);
+    vm.runInContext(source.slice(source.indexOf("$('compose').onclick"), source.lastIndexOf('loadRecipients()')), context);
+    await receive('GMAIL_DRAFT');
+    if (scenario === 'expired') {
+      context.Date = { now: () => session.expiresAt + 1 };
+    }
+    if (scenario === 'removed') session = undefined;
+    if (scenario === 'updated') session = { ...session, draftVersion: 2 };
+    await elements.compose.onclick();
+    assert.equal(sent.length, scenario === 'valid' ? 1 : 0, scenario);
+    assert.match(context.status.textContent, scenario === 'valid' ? /已帶入/ : /逾期|已更新/, scenario);
+    if (scenario === 'draft' || scenario === 'reopen') assert.equal(context.draft, session.draft);
+    assert.equal(elements.compose.disabled, false);
+  }
 });

@@ -1,5 +1,5 @@
-- 目前階段：Phase 1 公告模組安全與競態修正已提交並通過全量回歸與冒煙測試，準備最終唯讀複審（`feat/gmail-send-phase1`）
-- 剛完成項目：固定公告附件與發佈快照、切換公文丟棄過期 OCR、移除 DOM 路徑備援並於列檔／讀檔／OCR 前核對 `archiveRootFolder` 與檔名；通過 8 檔 JS 語法、90/90 Node 測試（含 `helper-save.test.cjs`）、16/16 Python 測試與 Edge 冒煙測試。
-- 關鍵檔案／環境：`src/content.js`、`src/announcement.js`、`tests/announcement-background.test.cjs`
-- 待辦／已知限制：執行最終 Codex 唯讀複審確認 `git diff main...HEAD` 無問題後，等待使用者確認合併回 `main`。
-- 建議下一棒代理與階段：Codex（最終唯讀複審，分支：`feat/gmail-send-phase1`）
+目前階段：Step 7｜已完成全部審查修正與回歸測試，準備最終 Codex 唯讀複檢
+剛完成項目：完成 publish/OCR 快照、REOPENED 輪次隔離、資料夾尾碼及 Gmail session/composing 保護，96 項 Node 測試、16 項 Python 測試與 Edge 冒煙測試全數通過
+關鍵檔案：src/announcement.js, src/gmail.js, tests/announcement-background.test.cjs, tests/gmail.test.cjs, HANDOFF.md
+待辦事項／已知限制：無（9 項 Playwright 測試因未安裝 playwright 套件未執行，已以實機 Edge 擴充功能載入及攔截 DOM 冒煙測試取代驗證；尚未於真實線上 Gmail/EDMS 環境實測）
+建議下一棒代理與分支名稱：Codex（最終唯讀審查）｜分支：feat/gmail-send-phase1
