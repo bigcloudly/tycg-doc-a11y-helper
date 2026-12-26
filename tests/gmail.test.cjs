@@ -237,7 +237,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+  for (const scenario of ['adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const useInput = scenario !== 'drop';
     const signature = { textContent: '簽名' };
@@ -246,7 +246,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let checks = 0;
     const clock = t.mock.method(Date, 'now', () => {
       if (!attached.length) return 0;
-      return ++ticks * (['split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
+      return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
     });
     const chips = [];
     const events = [];
@@ -292,12 +292,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       getAttribute: () => scenario === 'wrong-file' ? '其他.pdf' : '附件.txt'
     };
     const remove = scenario === 'input' ? filename : {};
-    filename.parentElement = {
-      contains: node => node === filename || (scenario !== 'split' && node === remove)
-    };
+    const attachmentRow = { contains: node => node === filename || (scenario !== 'adjacent' && node === remove) };
+    const sibling = { contains: node => scenario === 'adjacent' && node === remove };
+    const wrapper = { contains: node => attachmentRow.contains(node) || sibling.contains(node) };
+    filename.parentElement = attachmentRow;
+    attachmentRow.parentElement = wrapper;
+    sibling.parentElement = wrapper;
+    filename.closest = selector => selector.includes('[role="listitem"]') && scenario !== 'split' ? attachmentRow : null;
     const box = {
       isConnected: true,
-      contains: field => field === subject || field === body || field === recipient,
+      contains: field => field === attachmentRow || field === sibling || field === subject || field === body || field === recipient,
       querySelector(selector) {
         if (selector.includes('移除附件') && scenario === 'existing') return {};
         if (selector.includes('progressbar')) return scenario === 'late-progress' && checks ? {} : null;
@@ -317,7 +321,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         return [];
       }
     };
-    filename.parentElement.parentElement = box;
+    wrapper.parentElement = box;
     const subject = { ...field(), isConnected: true, closest: () => box, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
     const subjects = [previous];
@@ -341,7 +345,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       assert.equal(subject.value, '');
     } else if (scenario === 'upload-window') {
       await assert.rejects(action, /視窗已變更/);
-    } else if (['split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
+    } else if (['adjacent', 'split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
       await assert.rejects(action, /無法確認 Gmail 是否已掛載所有附件/);
     } else {
       await action;
@@ -428,15 +432,23 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
 test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async () => {
   const script = readFileSync(require.resolve('../src/background.js'), 'utf8');
   const records = {};
+  const listeners = {};
   const root = 'D:\\archive';
   const context = vm.createContext({
     crypto, URL, GmailHelper: helper,
-    chrome: { runtime: { id: 'extension' }, storage: {
+    chrome: { runtime: { id: 'extension' }, tabs: {
+      onRemoved: { addListener: fn => { listeners.removed = fn; } },
+      onUpdated: { addListener: fn => { listeners.updated = fn; } }
+    }, storage: {
       local: { get: async () => ({ archiveRootFolder: root }) },
-      session: { get: async () => records, set: async values => Object.assign(records, values) }
+      session: {
+        get: async () => ({ ...records }),
+        set: async values => Object.assign(records, values),
+        remove: async keys => { for (const key of keys) delete records[key]; }
+      }
     } }
   });
-  vm.runInContext(script.slice(script.indexOf('async function registerGmailDraft'), script.indexOf('chrome.runtime.onMessage.addListener')), context);
+  vm.runInContext(script.slice(script.indexOf('const GMAIL_DRAFT_TTL_MS'), script.indexOf('chrome.runtime.onMessage.addListener')), context);
   const url = 'https://odis.tycg.gov.tw/example';
   const sender = { id: 'extension', url, tab: { id: 1, url }, frameId: 0 };
   const draft = { documentNo: '11500001', title: 'sample', html: '<p>sample</p>', rootFolder: root,
@@ -446,14 +458,37 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   await assert.rejects(register({ draft }, { ...sender, id: 'other' }));
   await assert.rejects(register({ draft }, { ...sender, tab: { id: 1, url: 'https://example.com/' } }));
   await assert.rejects(register({ draft: { ...draft, archiveFolder: root + '\\other' } }, sender));
-  const { sessionToken } = await register({ draft }, sender);
+  const { sessionToken, draftVersion } = await register({ draft }, sender);
   assert.equal(records['gmailDraft:' + sessionToken].draft, draft);
   await assert.rejects(register({ draft, sessionToken }, { ...sender, frameId: 1 }));
   const updated = { ...draft, browserFolder: 'new' };
-  await register({ draft: updated, sessionToken, reopen: true }, sender);
+  await register({ draft: updated, sessionToken, reopen: true, expectedVersion: 1 }, sender);
   assert.equal(records['gmailDraft:' + sessionToken].draft, updated);
   assert.equal(records['gmailDraft:' + sessionToken].draftVersion, 1);
-  await assert.rejects(register({ draft: { ...draft, title: '不同主旨' }, sessionToken, reopen: true }, sender), /失效/);
-  await register({ draft, sessionToken }, sender);
-  assert.equal(records['gmailDraft:' + sessionToken].draftVersion, 2);
+  await assert.rejects(register({ draft: { ...draft, title: '不同主旨' }, sessionToken, reopen: true, expectedVersion: 1 }, sender), /失效/);
+  const replacements = await Promise.all([register({ draft, sessionToken }, sender), register({ draft, sessionToken }, sender)]);
+  assert.deepEqual([draftVersion, ...replacements.map(result => result.draftVersion)], [1, 2, 3]);
+  assert.equal(records['gmailDraft:' + sessionToken].draftVersion, 3);
+  for (const expectedVersion of [1, undefined, '3']) {
+    await assert.rejects(register({ draft, sessionToken, reopen: true, expectedVersion }, sender), /\u7248\u672c\u5df2\u8b8a\u66f4/);
+  }
+  const now = Date.now();
+  records['gmailDraft:expired'] = { expiresAt: now };
+  records.other = {};
+  const other = { ...sender, tab: { id: 2, url } };
+  const saved = await register({ draft }, other);
+  assert.equal(records['gmailDraft:expired'], undefined);
+  for (let i = 0; i < 29; i++) {
+    records['gmailDraft:' + i] = { tabId: 1, createdAt: now - 100 + i, expiresAt: now + 60000 };
+  }
+  await register({ draft }, sender);
+  assert.equal(Object.keys(records).filter(key => key.startsWith('gmailDraft:')).length, 30);
+  assert.equal(records['gmailDraft:0'], undefined);
+  assert.equal(records['gmailDraft:1'], undefined);
+  await listeners.updated(2, { url });
+  assert.ok(records['gmailDraft:' + saved.sessionToken]);
+  await listeners.removed(1);
+  assert.equal(Object.keys(records).length, 2);
+  await listeners.updated(2, { url: url + '/next' });
+  assert.deepEqual(Object.keys(records), ['other']);
 });

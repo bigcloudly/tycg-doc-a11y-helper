@@ -896,10 +896,10 @@ function showIntegratedGmail(draft, replaceExisting = false) {
   return showIntegratedPreview('gmail', { ...draft, rootFolder, archiveFolder, browserFolder }, replaceExisting);
 }
 
-async function registerGmailPreview(draft, sessionToken, reopen) {
-  const result = await sendMessage({ type: 'REGISTER_GMAIL_DRAFT', draft, sessionToken, reopen });
-  if (!result?.ok || !result.sessionToken) throw new Error(result?.error || '無法建立 Gmail 工作階段。');
-  return result.sessionToken;
+async function registerGmailPreview(draft, sessionToken, reopen, expectedVersion) {
+  const result = await sendMessage({ type: 'REGISTER_GMAIL_DRAFT', draft, sessionToken, reopen, expectedVersion });
+  if (!result?.ok || !result.sessionToken || !Number.isSafeInteger(result.draftVersion)) throw new Error(result?.error || '無法建立 Gmail 工作階段。');
+  return { sessionToken: result.sessionToken, draftVersion: result.draftVersion };
 }
 
 async function showIntegratedPreview(kind, draft, replaceExisting) {
@@ -923,8 +923,10 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
     const frame = existing.querySelector('iframe');
     if (gmail) {
       const next = replace ? draft : { ...draft, html: previous.html };
-      const sessionToken = await registerGmailPreview(next, gmailSessions.get(existing), !replace);
-      gmailSessions.set(existing, sessionToken);
+      const { sessionToken, draftVersion } = gmailSessions.get(existing);
+      const session = await registerGmailPreview(next, sessionToken, !replace, replace ? undefined : draftVersion);
+      if (session.draftVersion < gmailSessions.get(existing).draftVersion) return;
+      gmailSessions.set(existing, session);
       previewDrafts.set(existing, next);
       frame.contentWindow.postMessage({ type: replace ? 'GMAIL_DRAFT' : 'GMAIL_REOPENED', sessionToken }, origin);
     } else if (replace) {
@@ -956,7 +958,7 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
   frame.title = gmail ? 'Gmail 寄送預覽' : '學校公告填寫';
   frame.src = chrome.runtime.getURL('src/' + kind + '.html?embedded=1');
   frame.addEventListener('load', () => frame.contentWindow.postMessage(
-    gmail ? { type: 'GMAIL_DRAFT', sessionToken: gmailSessions.get(dialog) } : {type:prefix + '_DRAFT',draft}, chrome.runtime.getURL('')
+    gmail ? { type: 'GMAIL_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken } : {type:prefix + '_DRAFT',draft}, chrome.runtime.getURL('')
   ), {once:true});
   bindPreviewBridge(dialog, frame, prefix, origin);
   dialog.append(header,frame);

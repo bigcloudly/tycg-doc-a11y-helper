@@ -33,6 +33,41 @@ function replyFailed(sendResponse) {
   return error => sendResponse({ ok: false, error: error?.message || "背景處理失敗，請再試一次。" });
 }
 
+const GMAIL_DRAFT_TTL_MS = 6 * 60 * 60 * 1000;
+const gmailSessionQueues = new Map();
+let gmailStorageQueue = Promise.resolve();
+
+// 跨工作階段的清理與寫入也須依序執行，避免同時超出容量。
+function queueGmailStorage(operation) {
+  const task = gmailStorageQueue.then(operation);
+  gmailStorageQueue = task.catch(() => {});
+  return task;
+}
+
+async function cleanGmailDrafts(now, tabId, url) {
+  const records = await chrome.storage.session.get(null);
+  const remove = [];
+  for (const [key, record] of Object.entries(records)) {
+    if (!key.startsWith('gmailDraft:')) continue;
+    if (!(record?.expiresAt > now) || (record.tabId === tabId && tabId !== undefined && (url === undefined || record.tabUrl !== url))) {
+      remove.push(key);
+      delete records[key];
+    }
+  }
+  if (remove.length) await chrome.storage.session.remove(remove);
+  return records;
+}
+
+function clearGmailTab(tabId, url) {
+  return queueGmailStorage(() => cleanGmailDrafts(Date.now(), tabId, url))
+    .catch(error => console.error('Gmail 草稿清理失敗', error));
+}
+
+chrome.tabs?.onRemoved?.addListener(tabId => clearGmailTab(tabId));
+chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
+  if (changeInfo.url) return clearGmailTab(tabId, changeInfo.url);
+});
+
 async function registerGmailDraft(message, sender) {
   const allowed = /^https:\/\/(edms|odis)\.tycg\.gov\.tw\//;
   if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
@@ -57,17 +92,42 @@ async function registerGmailDraft(message, sender) {
   const key = 'gmailDraft:' + token;
   const owner = [sender.tab.id, sender.frameId, sender.documentId].join(':');
   const origin = new URL(sender.url).origin;
-  let draftVersion = 1;
-  if (sessionToken != null) {
-    const previous = (await chrome.storage.session.get(key))[key];
-    if (previous?.owner !== owner || previous.origin !== origin ||
-        (reopen === true && (previous.draft.documentNo !== draft.documentNo || previous.draft.title !== draft.title))) {
-      throw new Error('Gmail 工作階段已失效。');
+  const pending = gmailSessionQueues.get(key) ?? Promise.resolve();
+  const task = queueGmailStorage(async () => {
+    await pending.catch(() => {});
+    const now = Date.now();
+    const records = await cleanGmailDrafts(now);
+    const previous = records[key];
+    let draftVersion = 1;
+    if (sessionToken != null) {
+      if (previous?.owner !== owner || previous.origin !== origin) {
+        throw new Error('Gmail 工作階段已失效。');
+      }
+      if (reopen === true) {
+        if (!Number.isSafeInteger(message.expectedVersion) || message.expectedVersion !== previous.draftVersion) {
+          throw new Error('Gmail 工作階段版本已變更。');
+        }
+        if (previous.draft.documentNo !== draft.documentNo || previous.draft.title !== draft.title) {
+          throw new Error('Gmail 工作階段已失效。');
+        }
+      }
+      draftVersion = previous.draftVersion + (reopen === true ? 0 : 1);
     }
-    draftVersion = reopen === true ? previous.draftVersion : (previous.draftVersion || 1) + 1;
+    const retained = Object.keys(records).filter(id => id.startsWith('gmailDraft:') && id !== key);
+    retained.sort((a, b) => records[b].createdAt - records[a].createdAt);
+    if (retained.length >= 30) await chrome.storage.session.remove(retained.slice(29));
+    await chrome.storage.session.set({ [key]: {
+      owner, origin, draft, draftVersion, reopen: reopen === true,
+      tabId: sender.tab.id, tabUrl: sender.tab.url, createdAt: now, expiresAt: now + GMAIL_DRAFT_TTL_MS
+    } });
+    return { ok: true, sessionToken: token, draftVersion };
+  });
+  gmailSessionQueues.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (gmailSessionQueues.get(key) === task) gmailSessionQueues.delete(key);
   }
-  await chrome.storage.session.set({ [key]: { owner, origin, draft, draftVersion, reopen: reopen === true } });
-  return { ok: true, sessionToken: token };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

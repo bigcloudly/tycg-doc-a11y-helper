@@ -64,20 +64,20 @@
     const controls = box.querySelectorAll(removeSelector);
     const fileNodes = box.querySelectorAll(fileSelector);
     if (controls.length !== files.length || fileNodes.length !== files.length) return false;
+    const attachmentRowSelector = '[role="listitem"], [data-attachment-id], .vI, .dL, .aQA, tr, li';
     const matched = new Set();
     for (const node of fileNodes) {
-      let row = node;
-      while (row && row !== box) {
-        const buttons = [...controls].filter(button => row === button || row.contains(button));
-        if (buttons.length) {
-          if (buttons.length !== 1 || matched.has(buttons[0]) ||
-              [...fileNodes].some(other => other !== node && row.contains(other))) return false;
-          matched.add(buttons[0]);
-          break;
-        }
-        row = row.parentElement;
+      let button = node;
+      if (![...controls].includes(node)) {
+        const row = node.closest?.(attachmentRowSelector);
+        if (!row || row === box || !box.contains(row)) return false;
+        const names = [...fileNodes].filter(other => row.contains(other));
+        const buttons = [...controls].filter(control => row.contains(control));
+        if (names.length !== 1 || names[0] !== node || buttons.length !== 1) return false;
+        button = buttons[0];
       }
-      if (!row || row === box) return false;
+      if (matched.has(button)) return false;
+      matched.add(button);
     }
     const mounted = box.querySelector('input[name="attach"]')?.files;
     if (mounted?.length && mounted.length !== files.length) return false;
