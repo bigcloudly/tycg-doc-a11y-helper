@@ -458,10 +458,11 @@
   }
 
   function watchSend(page, box, operation, payload, accountIndex, button, subject, hadOtherCompose) {
-    const selector = '[role="alert"], [role="status"], [aria-live], [role="alertdialog"], [role="dialog"]';
+    const sentSelector = '[role="alert"], [role="status"], [aria-live]';
+    const selector = sentSelector + ', [role="alertdialog"], [role="dialog"]';
     const sent = /^(?:郵件已傳送|Message sent)(?:[。.!\s]|$)/i;
     const failure = /撤銷傳送|Sending undone|已捨棄草稿|Draft discarded|傳送失敗|寄送失敗|請輸入有效的收件人|invalid recipient|valid recipient|failed to send|could not send|message not sent|error|錯誤|Google Drive|雲端硬碟|分享權限|共用權限|share with|access permission/i;
-    const notices = () => [...page.querySelectorAll(selector)].filter(node =>
+    const notices = (query = selector) => [...page.querySelectorAll(query)].filter(node =>
       node !== box && !box.contains(node) && !node.contains?.(box) && visible(node));
     const text = node => (node.innerText || node.textContent || '').trim();
     const undoSelector = '#link_undo, [role="button"], [role="link"], button, a';
@@ -472,7 +473,7 @@
       '[aria-label*="捨棄草稿"], [aria-label*="Discard draft" i]';
     const previous = new Map();
     let deadline = Date.now() + 6 * 60 * 60 * 1000;
-    let started = false;
+    let startedAt;
     let confirmedAt;
     let undoGoneAt;
     let disconnected = false;
@@ -495,13 +496,13 @@
       operation.cancel = () => finish(new Error('已中止 Gmail 寄送確認。'));
       function undo(event) {
         const target = event.target.closest?.(undoSelector);
-        if (started && target && isUndo(target)) operation.cancel();
+        if (startedAt !== undefined && target && isUndo(target)) operation.cancel();
       }
       function start() {
-        if (started) return;
+        if (startedAt !== undefined) return;
         if (!box.isConnected) return operation.cancel();
-        started = true;
-        deadline = Date.now() + 15000;
+        startedAt = Date.now();
+        deadline = startedAt + 15000;
         for (const node of notices()) previous.set(node, text(node));
         poll();
       }
@@ -510,6 +511,7 @@
         if (sendButton(box)?.contains(event.target)) start();
       }
       function keydown(event) {
+        if (event.key === 'Escape') return operation.cancel();
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) start();
       }
       function poll() {
@@ -520,10 +522,11 @@
         if (disconnected && !closed) return operation.cancel();
         disconnected = closed;
         hadOtherCompose ||= [...page.querySelectorAll(subjectSelector)].some(field => field !== subject);
-        if (!started) {
+        if (startedAt === undefined) {
           if (closed) operation.cancel();
           return;
         }
+        if (!closed && Date.now() - startedAt > 2000) return operation.cancel();
         if (hadOtherCompose) {
           if (!button) return operation.cancel();
           return finish(new Error('偵測到其他撰寫視窗，無法確認寄送結果，請於 Gmail 手動確認'));
@@ -535,7 +538,7 @@
         if (current.some(node => node.getAttribute('role') === 'alertdialog' || failure.test(text(node)))) {
           return finish(new Error('Gmail 出現錯誤、撤銷、捨棄或 Drive 分享提示，已停止寄送確認。'));
         }
-        if (closed && current.some(node => sent.test(text(node)) && !sent.test(previous.get(node) || ''))) {
+        if (closed && notices(sentSelector).some(node => sent.test(text(node)) && !sent.test(previous.get(node) || ''))) {
           if (confirmedAt === undefined) {
             confirmedAt = Date.now();
             deadline = confirmedAt + 35000;

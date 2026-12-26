@@ -458,7 +458,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
@@ -687,8 +687,9 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       Object.assign(box, eventsTarget, { getClientRects: () => [1] });
       const pageQuery = page.querySelectorAll;
       Object.assign(page, eventsTarget, {
-        querySelectorAll: selector => selector.startsWith('[role="alert"]') && notice ?
-          [{ innerText: notice, querySelectorAll: () => undoVisible ? [undo] : [], getClientRects: () => [1], getAttribute: () => 'alert' }] : pageQuery(selector)
+        querySelectorAll: selector => selector.startsWith('[role="alert"]') && notice &&
+          (scenario !== 'manual-dialog' || selector.includes('[role="dialog"]')) ?
+          [{ innerText: notice, querySelectorAll: () => undoVisible ? [undo] : [], getClientRects: () => [1], getAttribute: () => scenario === 'manual-dialog' ? 'dialog' : 'alert', querySelector: () => scenario === 'manual-dialog' ? subject : null }] : pageQuery(selector)
       });
       const verify = chrome.runtime.sendMessage;
       chrome.runtime.sendMessage = message => {
@@ -727,7 +728,17 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
             poll();
             subjects.pop();
           }
-          if (scenario !== 'manual-close') listeners.get('click')({ target: button });
+          if (scenario === 'manual-delay' || scenario === 'manual-escape') {
+            const keydown = listeners.get('keydown');
+            keydown({ key: 'Enter', ctrlKey: true });
+            if (scenario === 'manual-delay') {
+              ticks += 21;
+              poll();
+            } else {
+              keydown({ key: 'Escape' });
+            }
+            assert.equal(listeners.size, 0);
+          } else if (scenario !== 'manual-close') listeners.get('click')({ target: button });
           if (scenario.endsWith('-click')) {
             const label = scenario === 'manual-close-click' ? '儲存並關閉' : '捨棄草稿';
             listeners.get('click')({ target: { closest: selector => selector.includes(label) ? {} : null } });
