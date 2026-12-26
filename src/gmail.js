@@ -10,6 +10,21 @@ let archive = { files: [], folder: '', sourceKey: '' };
 let scanning = false;
 let scanError = '';
 let composing = false;
+let expectedAccount;
+function showAccountNotice(rule) {
+  expectedAccount = rule;
+  $('account-notice').textContent = rule
+    ? '預期寄件帳號／網域：' + rule + '（按下後 Gmail 會自動儲存草稿，寫入前將核對實際登入帳號，不符即中止）。'
+    : '將帶入瀏覽器預設第 1 個 Gmail 帳號（/mail/u/0/），按下後 Gmail 會自動儲存草稿並上傳附件，請先確認帳號、收件人與附件。';
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.gmailExpectedAccount) {
+    showAccountNotice(changes.gmailExpectedAccount.newValue ?? '');
+  }
+});
+chrome.storage.local.get({ gmailExpectedAccount: '' }).then(settings => {
+  if (expectedAccount === undefined) showAccountNotice(settings.gmailExpectedAccount);
+}).catch(error => { status.textContent = error.message; });
 let queuedDraft;
 let queuedReopen;
 let sessionToken;
@@ -150,6 +165,9 @@ function requestParent(type, payload = {}) {
   });
 }
 
+let sessionReadQueue = Promise.resolve();
+let activeComposeTabId;
+let activeComposeId;
 window.addEventListener('message', async event => {
   if (event.source !== parent || parent === window || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
   const data = event.data;
@@ -164,41 +182,49 @@ window.addEventListener('message', async event => {
       (sessionToken && sessionToken !== data.sessionToken)) return;
   const key = 'gmailDraft:' + data.sessionToken;
   const version = ++sessionRead;
-  const session = (await chrome.storage.session.get(key))[key];
-  if (!session || !(typeof session.expiresAt === 'number' && session.expiresAt > Date.now())) {
-    if (session) chrome.storage.session.remove(key).catch(() => {});
-    status.textContent = 'Gmail 草稿已逾時，請重新從公文頁面開啟。';
-    return;
-  }
-  if (session.origin !== event.origin || !session.draft ||
-      (sessionToken && sessionToken !== data.sessionToken)) return;
-  const draftVersion = session.draftVersion ?? 1;
-  const pending = queuedDraft || queuedReopen;
-  const latestVersion = pending?.draftVersion ?? currentDraftVersion;
-  if (draftVersion < latestVersion || (draftVersion === latestVersion && version < appliedRead)) return;
-  appliedRead = version;
-  sessionToken = data.sessionToken;
-  sessionExpiresAt = session.expiresAt;
-  sessionOrigin = session.origin;
-  parentOrigin = session.origin;
-  const current = pending?.draft ?? draft;
-  const reopen = session.reopen === true && draftVersion === latestVersion &&
-    current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
-  if (composing) {
-    const next = { draft: session.draft, draftVersion };
-    if (reopen && !queuedDraft) {
-      queuedReopen = next;
-    } else {
-      queuedDraft = next;
-      queuedReopen = undefined;
+  sessionReadQueue = sessionReadQueue.then(async () => {
+    const session = (await chrome.storage.session.get(key))[key];
+    if (!session || !(typeof session.expiresAt === 'number' && session.expiresAt > Date.now())) {
+      if (session) chrome.storage.session.remove(key).catch(() => {});
+      status.textContent = 'Gmail 草稿已逾時，請重新從公文頁面開啟。';
+      return;
     }
-    return;
-  }
-  applyDraftMessage(session.draft, reopen, draftVersion);
+    if (session.origin !== event.origin || !session.draft ||
+        (sessionToken && sessionToken !== data.sessionToken)) return;
+    const draftVersion = session.draftVersion ?? 1;
+    const pending = queuedDraft || queuedReopen;
+    const latestVersion = pending?.draftVersion ?? currentDraftVersion;
+    if (draftVersion <= latestVersion) return;
+    sessionToken = data.sessionToken;
+    sessionExpiresAt = session.expiresAt;
+    sessionOrigin = session.origin;
+    parentOrigin = session.origin;
+    const current = pending?.draft ?? draft;
+    const reopen = session.reopen === true &&
+      current?.documentNo === session.draft.documentNo && current?.title === session.draft.title;
+    if (composing) {
+      if (activeComposeTabId != null && activeComposeId) {
+        chrome.tabs.sendMessage(activeComposeTabId, {
+          type: 'GMAIL_COMPOSE_ABORT', composeId: activeComposeId
+        }).catch(() => {});
+      }
+      const next = { draft: session.draft, draftVersion };
+      if (reopen && !queuedDraft) {
+        queuedReopen = next;
+      } else {
+        queuedDraft = next;
+        queuedReopen = undefined;
+      }
+      return;
+    }
+    applyDraftMessage(session.draft, reopen, draftVersion);
+  }).catch(error => { status.textContent = error.message; })
+    .finally(() => { appliedRead = Math.max(appliedRead, version); });
+  return sessionReadQueue;
 });
 
 function applyDraftMessage(next, reopen, nextVersion) {
-  reopen = reopen && nextVersion === currentDraftVersion &&
+  reopen = reopen &&
     draft?.documentNo === next.documentNo && draft?.title === next.title;
   draft = next;
   currentDraftVersion = nextVersion;
@@ -426,6 +452,7 @@ $('compose').onclick = async () => {
   const expired = '草稿已逾期或清除，請重新開啟公文。';
   const updated = '草稿已更新，請重新確認後再帶入 Gmail。';
   function checkDraft() {
+    if (expectedAccount === undefined) throw new Error('尚未載入 Gmail 帳號設定。');
     if (!sessionToken || !(sessionExpiresAt > Date.now())) throw new Error(expired);
     if (queuedDraft || queuedReopen || read !== sessionRead || appliedRead !== sessionRead) {
       throw new Error(updated);
@@ -485,8 +512,12 @@ $('compose').onclick = async () => {
     checkDraft();
     await verifySession();
     checkDraft();
+    const composeId = crypto.randomUUID();
+    activeComposeId = composeId;
+    activeComposeTabId = tabId;
     const result = await chrome.tabs.sendMessage(tabId, {
-      type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab }
+      type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab,
+        sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount }
     });
     checkDraft();
     if (!result?.ok) throw new Error(result?.error || '無法帶入 Gmail 撰寫視窗。');
@@ -494,6 +525,7 @@ $('compose').onclick = async () => {
   } catch (error) {
     status.textContent = error.message;
   } finally {
+    activeComposeTabId = activeComposeId = undefined;
     composing = false;
     $('compose').disabled = false;
     const next = queuedDraft || queuedReopen;

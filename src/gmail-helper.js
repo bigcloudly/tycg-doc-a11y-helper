@@ -12,6 +12,23 @@ var GmailHelper = (() => {
       labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
   }
 
+  function normalizeExpectedGmailAccount(raw) {
+    if (typeof raw === 'string' && !raw.trim()) return '';
+    if (typeof raw === 'string' && !/[\s\x00-\x1f\x7f]/.test(raw)) {
+      if (validateEmail(raw)) return raw.toLowerCase();
+      const domain = raw.replace(/^@/, '');
+      if (validateEmail('x@' + domain)) return '@' + domain.toLowerCase();
+    }
+    throw new Error('????? Gmail ????????');
+  }
+
+  function matchesExpectedGmailAccount(actualEmail, expectedRule) {
+    if (!expectedRule) return true;
+    if (!validateEmail(actualEmail)) return false;
+    const actual = actualEmail.toLowerCase();
+    return expectedRule.startsWith('@') ? actual.split('@')[1] === expectedRule.slice(1) : actual === expectedRule;
+  }
+
   function parseAdhocEmails(input) {
     if (typeof input !== 'string' || input.length > 128000) throw new Error('臨時收件人資料過長或格式錯誤。');
     const emails = new Set();
@@ -161,12 +178,32 @@ var GmailHelper = (() => {
     return ['number', 'string'].includes(typeof index) && /^\d+$/.test(String(index)) && Number.isSafeInteger(Number(index));
   }
 
+  function defaultGmailUrl(url, path) {
+    if (typeof url !== 'string') return false;
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== 'https://mail.google.com' || parsed.pathname !== path ||
+          parsed.username || parsed.password) return false;
+      const query = parsed.hash.indexOf('?');
+      for (const params of [parsed.searchParams, new URLSearchParams(query < 0 ? '' : parsed.hash.slice(query + 1))]) {
+        for (const [key, value] of params) {
+          const name = key.toLowerCase();
+          if (['email', 'user', 'account', 'delegated'].includes(name) ||
+              (['authuser', 'u'].includes(name) && value !== '0')) return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function isDefaultGmailTab(url) {
-    return typeof url === 'string' && /^https:\/\/mail\.google\.com\/mail\/u\/0\/(?:[?#]|$)/.test(url);
+    return defaultGmailUrl(url, '/mail/u/0/');
   }
 
   function isDefaultInboxAlias(url) {
-    return typeof url === 'string' && /^https:\/\/mail\.google\.com\/mail\/(?:[?#]|$)/.test(url);
+    return defaultGmailUrl(url, '/mail/');
   }
 
   function buildGmailComposeUrl() {
@@ -196,7 +233,7 @@ var GmailHelper = (() => {
     return template.innerHTML;
   }
 
-  return { validateEmail, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
+  return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
     isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
     checkFilename, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
     validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };

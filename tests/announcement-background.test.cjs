@@ -927,3 +927,18 @@ test('手動附件拒絕無效檔名', async () => {
   await h.elements.get('sync-update').click();
   assert.match(h.elements.get('status').textContent, /附件檔名無效/);
 });
+
+test('missing archive identity blocks listing and switching browser folders clears choices', async () => {
+  const h = folderHarness({ files: [], reports: {} });
+  const draft = { ...testDraft, archiveFolder: '', expectedArchiveName: '', browserFolder: crypto.randomUUID() };
+  let calls = 0;
+  h.context.fetch = async url => { if (url.endsWith('/list-folder')) calls++; };
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft });
+  await pause(30);
+  assert.equal(calls, 0);
+  assert.equal(h.context.matchesArchiveFolder(draft.rootFolder, testDraft.archiveFolder, draft), false);
+  vm.runInContext("attachmentChoices.set('sample.pdf', { checked: true })", h.context);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...draft, browserFolder: crypto.randomUUID() });
+  assert.equal(vm.runInContext('attachmentChoices.size', h.context), 0);
+  assert.deepEqual(listed(h), {});
+});

@@ -879,6 +879,16 @@ function showAnnouncementHtml(fragment, sourceData = collectDocumentData()) {
   dialog.showModal();
 }
 
+const browserSources = new WeakMap();
+
+function browserSourceId() {
+  if (!selectedDirectoryHandle) return '';
+  if (!browserSources.has(selectedDirectoryHandle)) {
+    browserSources.set(selectedDirectoryHandle, crypto.randomUUID());
+  }
+  return browserSources.get(selectedDirectoryHandle);
+}
+
 function buildAnnouncementDraft(data, html) {
   const identified = hasVerifiableDocumentIdentity(data);
   const rootFolder = (identified ? selectedNativeFolder || '' : '').trim().replace(/[\\\/]+$/, '');
@@ -893,7 +903,7 @@ function buildAnnouncementDraft(data, html) {
     hasAttachments: data.attachmentNames.length > 0,
     attachmentCount: data.attachmentNames.length,
     expectedArchiveName,
-    browserFolder: identified && Boolean(selectedDirectoryHandle),
+    browserFolder: identified ? browserSourceId() : '',
     rootFolder,
     archiveFolder
   };
@@ -905,8 +915,6 @@ function showIntegratedAnnouncement(draft, replaceExisting = false) {
 }
 
 const gmailSessions = new WeakMap();
-const browserSources = new WeakMap();
-
 function showIntegratedGmail(draft, replaceExisting = false) {
   if (!hasVerifiableDocumentIdentity({ documentNo: draft.documentNo, text: draft.sourceText })) {
     return showIntegratedPreview('gmail', {
@@ -915,10 +923,7 @@ function showIntegratedGmail(draft, replaceExisting = false) {
   }
   const rootFolder = selectedNativeFolder.replace(/[\\/]+$/, '');
   const archiveFolder = rootFolder ? draft.archiveFolder : '';
-  if (selectedDirectoryHandle && !browserSources.has(selectedDirectoryHandle)) {
-    browserSources.set(selectedDirectoryHandle, crypto.randomUUID());
-  }
-  const browserFolder = browserSources.get(selectedDirectoryHandle) || '';
+  const browserFolder = browserSourceId();
   return showIntegratedPreview('gmail', { ...draft, rootFolder, archiveFolder, browserFolder }, replaceExisting);
 }
 
@@ -1077,8 +1082,8 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
         if (reading && !filename) throw new Error('缺少檔名。');
         const source = previewDrafts.get(dialog);
         const checkSource = () => {
-          if (gmail && (source !== previewDrafts.get(dialog) ||
-              source.browserFolder !== (browserSources.get(selectedDirectoryHandle) || ''))) {
+          if (!source || source !== previewDrafts.get(dialog) ||
+              source.browserFolder !== (browserSources.get(selectedDirectoryHandle) || '')) {
             throw new Error('瀏覽器資料夾已變更，請重新開啟預覽。');
           }
         };

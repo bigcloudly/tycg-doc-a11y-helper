@@ -56,7 +56,46 @@
     return copy.textContent.replace(/[\u200b-\u200d]/g, '').trim() || copy.querySelector('img, table, hr, a');
   }
 
-  function attachmentsReady(box, files) {
+  function checkAccount(page, box, rule) {
+    if (!helper.isDefaultGmailTab(location.href) ||
+        [page, box].some(root => root && [...root.querySelectorAll('input[name="authuser"]')]
+          .some(input => input.value && input.value !== '0'))) {
+      throw new Error('Gmail 已切換帳號，請重新帶入。');
+    }
+    if (!rule) return;
+    const addresses = new Set();
+    const collect = text => {
+      for (const email of String(text || '').match(/[^\s<>()，,:;"]+@[a-z0-9.-]+/gi) || []) {
+        if (helper.validateEmail(email)) addresses.add(email.toLowerCase());
+      }
+    };
+    collect(page.title);
+    const selector = 'a[aria-label*="@"], [data-ogsr-up], [aria-label*="Google Account"], [aria-label*="Google 帳戶"]';
+    for (const node of page.querySelectorAll(selector)) {
+      collect(node.getAttribute('aria-label'));
+      collect(node.getAttribute('data-ogsr-up'));
+    }
+    for (const node of box?.querySelectorAll('[name="from"], [data-recipient-type="from"]') || []) {
+      collect(node.value);
+      collect(node.textContent);
+      collect(node.getAttribute('aria-label'));
+    }
+    if (addresses.size !== 1 || !helper.matchesExpectedGmailAccount([...addresses][0], rule)) {
+      throw new Error('無法確認唯一 Gmail 登入帳號或與預期設定（' + rule + '）不符，已中止建立草稿。');
+    }
+  }
+
+  function checkDrive(page, box, originalLinks) {
+    const warning = /Google 雲端硬碟|Google Drive|drive\.google\.com|需要存取權|共用檔案|Share with|Anyone with the link|exceeds the 25 MB|超過 25 MB/i;
+    const dialogs = [box, ...page.querySelectorAll('[role="dialog"], [role="alertdialog"]')];
+    if (dialogs.some(dialog => warning.test(dialog.innerText || dialog.textContent)) ||
+        [...box.querySelectorAll('a[href*="drive.google.com"]')].some(link => !originalLinks.has(link))) {
+      throw new Error('偵測到 Google Drive 連結或分享權限要求，已停止操作。系統不會自動開放分享權限，請於 Gmail 手動確認。');
+    }
+  }
+
+  function attachmentsReady(box, files, page, originalLinks) {
+    checkDrive(page, box, originalLinks);
     if (/上傳失敗|上傳錯誤|附件錯誤|附件失敗|upload error|attachment error|error (?:uploading|attaching)|無法(?:上傳|附加)|upload failed|failed to (?:upload|attach)|couldn.t attach/i.test(box.innerText)) {
       throw new Error(attachmentError);
     }
@@ -92,12 +131,30 @@
     });
   }
 
-  async function compose(payload, page = document) {
+  async function compose(payload, page = document, operation = {}) {
+    const { sessionToken, draftVersion, expectedAccount } = payload;
+    const checkActive = () => {
+      if (operation.aborted) throw new Error('Gmail 草稿已更新，已中止帶入。');
+    };
+    async function ensureActive(check = checkTarget) {
+      checkActive();
+      check();
+      if (sessionToken && globalThis.chrome?.runtime?.sendMessage) {
+        const result = await chrome.runtime.sendMessage({
+          type: 'VERIFY_GMAIL_COMPOSE', sessionToken, expectedVersion: draftVersion
+        });
+        if (!result?.ok) throw new Error(result?.error || 'Gmail 工作階段已失效。');
+      }
+      checkActive();
+      check();
+    }
+    const checkPage = () => checkAccount(page, null, expectedAccount);
     const { recipients, title, html, attachments, newTab } = payload;
     if (!Array.isArray(recipients) || !recipients.length || !recipients.every(helper.validateEmail) ||
         typeof title !== 'string' || !title.trim() || /[\x00-\x1f\x7f]/.test(title) ||
         typeof html !== 'string' || !Array.isArray(attachments)) throw new Error('Gmail 草稿資料格式錯誤。');
     helper.checkTotalAttachmentBytes(attachments);
+    await ensureActive(checkPage);
     const template = page.createElement('template');
     template.innerHTML = helper.sanitizeHtml(html);
     if (!template.content.textContent.replace(/[\u200b-\u200d]/g, '').trim()) throw new Error('請輸入郵件內文。');
@@ -116,6 +173,7 @@
     const useOpened = newTab && subjects().length > 0;
     if (!useOpened) {
       const button = await waitFor(() => page.querySelector('[gh="cm"]'), '找不到 Gmail 撰寫按鈕，請確認已登入。');
+      await ensureActive(checkPage);
       button.click();
     }
     const candidateSubjects = () => subjects().filter(field =>
@@ -129,7 +187,8 @@
     if (!box) throw new Error('無法辨識 Gmail 撰寫視窗。');
     const body = await waitFor(() => box.querySelector(bodySelector), '找不到 Gmail 郵件內文欄位。');
     function checkTarget() {
-      if (!helper.isDefaultGmailTab(location.href)) throw new Error('Gmail 已切換帳號，請重新帶入。');
+      checkActive();
+      checkAccount(page, box, expectedAccount);
       const candidates = candidateSubjects();
       if (candidates.length !== 1 || candidates[0] !== subject) throw new Error('Gmail 撰寫視窗已變更。');
       if (!box.isConnected || !subject.isConnected || !body.isConnected ||
@@ -154,6 +213,7 @@
         checkTarget();
         if (!input.isConnected || !box.contains(input)) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
       };
+      await ensureActive(checkInput);
       checkInput();
       setValue(input, email, checkInput);
       checkInput();
@@ -173,10 +233,13 @@
         return actual.length === expected.size && [...expected].every(address => actual.includes(address));
       }, 'Gmail 未確認收件人，請檢查撰寫視窗。');
     }
+    await ensureActive();
     checkTarget();
     setValue(subject, title, checkTarget);
+    await ensureActive();
     checkTarget();
     body.focus();
+    checkTarget();
     const signature = body.querySelector('.gmail_signature');
     if (signature) body.prepend(template.content);
     else body.replaceChildren(template.content);
@@ -186,7 +249,10 @@
       for (const file of files) transfer.items.add(file);
       const input = box.querySelector('input[type="file"][name="Filedata"]:not([accept*="image"])') ||
         box.querySelector('input[type="file"][name="attach"]:not([accept*="image"])');
+      const originalLinks = new Set(body.querySelectorAll('a[href*="drive.google.com"]'));
+      await ensureActive();
       checkTarget();
+      checkDrive(page, box, originalLinks);
       if (input) {
         input.files = transfer.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -196,7 +262,7 @@
       let readySince;
       await waitFor(() => {
         checkTarget();
-        if (!attachmentsReady(box, files)) {
+        if (!attachmentsReady(box, files, page, originalLinks)) {
           readySince = undefined;
           return false;
         }
@@ -204,7 +270,9 @@
         readySince ??= now;
         return now - readySince >= 300;
       }, attachmentError);
+      await ensureActive();
       checkTarget();
+      checkDrive(page, box, originalLinks);
     }
   }
 
@@ -212,20 +280,28 @@
     module.exports = { compose };
   } else if (!globalThis.gmailComposeListener) {
     globalThis.gmailComposeListener = true;
-    let busy = false;
+    let active;
     chrome.runtime.onMessage.addListener((message, sender, respond) => {
-      if (sender.id !== chrome.runtime.id || message?.type !== 'GMAIL_COMPOSE') return;
+      if (sender.id !== chrome.runtime.id) return;
+      if (message?.type === 'GMAIL_COMPOSE_ABORT') {
+        if (active && message.composeId && active.id === message.composeId) active.aborted = true;
+        respond({ ok: true });
+        return;
+      }
+      if (message?.type !== 'GMAIL_COMPOSE') return;
       if (!helper.isDefaultGmailTab(location.href)) {
         respond({ ok: false, error: 'Gmail 已切換帳號，請重新帶入。' });
         return;
       }
-      if (busy) {
+      if (active) {
         respond({ ok: false, error: 'Gmail 正在帶入另一封郵件。' });
         return;
       }
-      busy = true;
-      compose(message.payload).then(() => respond({ ok: true }), error => respond({ ok: false, error: error.message }))
-        .finally(() => { busy = false; });
+      active = { id: message.payload?.composeId };
+      compose(message.payload, document, active)
+        .then(() => ({ ok: true }), error => ({ ok: false, error: error.message }))
+        .finally(() => { active = undefined; })
+        .then(respond);
       return true;
     });
   }

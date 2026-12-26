@@ -90,7 +90,26 @@ async function changeRecipients(update, message) {
   }
 }
 
+const accountField = document.getElementById('gmail-expected-account');
+chrome.storage.local.get({ gmailExpectedAccount: '' }).then(settings => {
+  accountField.value = settings.gmailExpectedAccount;
+});
+document.getElementById('gmail-account-form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    const gmailExpectedAccount = GmailHelper.normalizeExpectedGmailAccount(accountField.value);
+    await chrome.storage.local.set({ gmailExpectedAccount });
+    accountField.value = gmailExpectedAccount;
+    recipientStatus.textContent = '已儲存帳號設定。';
+  } catch (error) {
+    recipientStatus.textContent = error.message;
+  }
+};
+
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.gmailExpectedAccount) {
+    accountField.value = changes.gmailExpectedAccount.newValue ?? '';
+  }
   if (area === 'local' && changes.gmailRecipients) changeRecipients(list => list);
 });
 changeRecipients(list => list);

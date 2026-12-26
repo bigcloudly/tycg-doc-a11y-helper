@@ -137,13 +137,13 @@ async function registerGmailDraft(message, sender) {
           throw new Error('Gmail 工作階段已失效。');
         }
       }
-      draftVersion = previous.draftVersion + (reopen === true ? 0 : 1);
+      draftVersion = previous.draftVersion + 1;
     }
     const retained = Object.keys(records).filter(id => id.startsWith('gmailDraft:') && id !== key);
     retained.sort((a, b) => records[b].createdAt - records[a].createdAt);
     if (retained.length >= 30) await chrome.storage.session.remove(retained.slice(29));
     await chrome.storage.session.set({ [key]: {
-      owner, origin, draft, draftVersion, reopen: reopen === true,
+      owner, origin, draft, draftVersion, reopen: reopen === true && Boolean(sessionToken),
       tabId: sender.tab.id, tabUrl: sender.tab.url, createdAt: now, expiresAt: now + GMAIL_DRAFT_TTL_MS
     } });
     return { ok: true, sessionToken: token, draftVersion };
@@ -159,6 +159,22 @@ async function registerGmailDraft(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'CLEAR_GMAIL_DRAFT') {
     clearGmailDraft(message.sessionToken, sender).then(sendResponse, replyFailed(sendResponse));
+    return true;
+  }
+  if (message?.type === 'VERIFY_GMAIL_COMPOSE') {
+    const failure = { ok: false, error: 'Gmail 工作階段已失效或草稿已變更，請重新帶入。' };
+    if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
+        !GmailHelper.isDefaultGmailTab(sender.tab.url) || !GmailHelper.isDefaultGmailTab(sender.url) ||
+        typeof message.sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(message.sessionToken)) {
+      sendResponse(failure);
+      return;
+    }
+    const key = 'gmailDraft:' + message.sessionToken;
+    chrome.storage.session.get(key).then(records => {
+      const session = records[key];
+      sendResponse(session && session.expiresAt > Date.now() &&
+        (session.draftVersion ?? 1) === message.expectedVersion ? { ok: true } : failure);
+    }).catch(() => sendResponse(failure));
     return true;
   }
   if (message?.type === 'REGISTER_GMAIL_DRAFT') {

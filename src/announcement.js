@@ -60,7 +60,7 @@ function applyDraft(draft) {
   $('format').value = 'html';
   currentDraftMeta = {
     expectedArchiveName: String(draft?.expectedArchiveName || ''),
-    browserFolder: Boolean(draft?.browserFolder),
+    browserFolder: String(draft?.browserFolder || ''),
     archiveFolder: String(draft?.archiveFolder || ''),
     rootFolder: String(draft?.rootFolder || ''),
     documentNo: String(draft?.documentNo || ''),
@@ -84,7 +84,7 @@ window.addEventListener('message', event => {
     // Attachments may have been downloaded since this window was last shown.
     if (event.data.documentNo !== currentDraftMeta.documentNo) return;
     const paths = {
-      browserFolder: Boolean(event.data.browserFolder),
+      browserFolder: String(event.data.browserFolder || ''),
       rootFolder: String(event.data.rootFolder || ''),
       archiveFolder: String(event.data.archiveFolder || '')
     };
@@ -642,8 +642,7 @@ function matchesArchiveFolder(root, folder, meta) {
   const expected = meta.archiveFolder
     ? normalizeFolder(meta.archiveFolder)?.split('\\').pop()
     : meta.expectedArchiveName;
-  return !meta.archiveFolder && !meta.expectedArchiveName ||
-    Boolean(actual && validFilename(expected) && actual === tail(expected));
+  return Boolean(actual && validFilename(expected) && actual === tail(expected));
 }
 
 async function approvedRoot(folder, unchanged, expectedMeta = currentDraftMeta) {
@@ -667,7 +666,7 @@ async function loadArchiveAttachments(run = attachmentRun) {
   let rawFiles = [];
   let sourceMode = 'helper';
   let folder = '';
-  if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo))) {
+  if (typeof fetch === 'function' && (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.expectedArchiveName && currentDraftMeta.documentNo))) {
     try {
       const root = await approvedRoot(undefined, () => current === currentDraftMeta && run === attachmentRun, current);
       if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
