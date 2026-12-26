@@ -5,7 +5,7 @@
 
 專為桃園市各級學校行政人員設計的 Chrome／Edge 瀏覽器擴充功能（最新版 **v0.10.48**），協助將桃園市公文系統（`odis.tycg.gov.tw`／`edms.tycg.gov.tw`）的公文快速轉為無障礙 HTML、進行本機離線影像文字辨識（OCR）、自動命名下載與合併 PDF，並免切換分頁直接發佈與同步更新至學校網站及建立 Google 行事曆提醒。
 
-> **隱私與資安承諾**：本擴充功能不設有開發者伺服器，開發者**不會蒐集、追蹤或販售**任何公文或個人資料。所有無障礙轉換、PDF 合併（`pdf-lib`）與離線 OCR（`Tesseract.js`）皆於本機瀏覽器內執行；僅在使用者主動點擊對應按鈕時，才將使用者確認的內容傳送至其指定的學校網站、Google 行事曆或 Monica。詳見 [隱私權政策](docs/privacy.html) 與 [第三方開源元件授權說明](src/vendor/THIRD-PARTY-LICENSES.txt)。
+> **隱私與資安承諾**：本擴充功能不設有開發者伺服器，開發者**不會蒐集、追蹤或販售**任何公文或個人資料。所有無障礙轉換、PDF 合併（`pdf-lib`）與離線 OCR（`Tesseract.js`）皆於本機瀏覽器內執行；僅在使用者主動點擊對應按鈕時，才將使用者確認的內容傳送至其指定的學校網站、Google 行事曆、Gmail 或 Monica。詳見 [隱私權政策](docs/privacy.html) 與 [第三方開源元件授權說明](src/vendor/THIRD-PARTY-LICENSES.txt)。
 
 ---
 
@@ -44,6 +44,12 @@
 
 ---
 
+## 寄送 Gmail（客製化功能）
+
+- 本機預覽準備視窗自動帶入主旨與無障礙內文，掃描並重新命名原始附件，預設排除內部批核／公假合併檔。可手動補選檔案、管理常用收件名單及匯入本機 JSON。
+- 以 `/mail/u/<index>/` 選擇多帳號索引，可選填預期寄件帳號或網域，避免誤存草稿。附件上限可設為 1–50 MB，並提示 MIME 編碼造成的容量膨脹。偵測到 Google Drive 轉連結或分享權限提示時立即中止，絕不自動開放分享權限。
+- 預設停留在撰寫視窗供手動確認。直接自動寄出須有合法收件人、附件總量符合上限且全部上傳成功。逾時或異常時停止自動寄出。確認寄出後可選擇「關閉視窗並一鍵簽辦」。
+
 ## 本機開發與測試
 
 ### 載入開發版擴充功能
@@ -57,7 +63,7 @@
 ### 執行自動化測試
 ```bash
 # 執行純 Node.js 單元測試（免安裝外部套件）
-node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs
+node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs
 
 # 執行 Python 附檔標題與 PDF 合併測試
 python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py -v
