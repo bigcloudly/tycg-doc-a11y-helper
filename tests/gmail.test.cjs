@@ -362,11 +362,15 @@ test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後�
   assert.equal(read.ok, true, read.error);
   assert.equal(helper.validateHelperReadResponse(read, 'a.pdf').base64, 'AID/');
   assert.equal(read.buffer, undefined);
-  const listing = context.bridge('LIST_BROWSER_FILES', '115001');
   assert.equal(replies.length, 1);
-  data.documentNo = '115002';
+  context.previewDrafts.set(dialog, { ...context.previewDrafts.get(dialog) });
   finish({ ok: true });
   await downloading;
+  assert.equal(filings, 0);
+  context.archiveDownload = new Promise(resolve => { finish = resolve; });
+  const listing = context.bridge('LIST_BROWSER_FILES', '115001');
+  data.documentNo = '115002';
+  finish({ ok: true });
   replies.push(await listing);
   assert.equal(filings, 0);
   assert.match(replies.at(-1).error, /公文已變更/);
@@ -404,7 +408,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+  for (const scenario of ['shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
@@ -418,7 +422,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let ticks = 0;
     let checks = 0;
     const clock = t.mock.method(Date, 'now', () => {
-      if (scenario === 'shared-bcc' && checks) return ++ticks * 16000;
+      if (['shared-label', 'shared-bcc'].includes(scenario) && checks) return ++ticks * 16000;
       if (!attached.length) return 0;
       return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
     });
@@ -426,6 +430,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const events = [];
     const field = () => ({ value: '', focus() {}, blur() {}, dispatchEvent(event) { events.push(event.type); } });
     const row = { contains: node => chips.includes(node), matches: () => false, querySelector: () => null, querySelectorAll: selector => selector.includes('[email]') ? chips : [], getAttribute: () => 'To' };
+    if (scenario === 'shared-label') {
+      const label = {
+        textContent: '密件副本', getAttribute: () => null, matches: () => true,
+        closest: () => null, querySelector: () => null
+      };
+      row.querySelectorAll = selector => {
+        checks++;
+        return selector.includes('[email]') ? chips : [...chips, label];
+      };
+    }
     if (scenario === 'shared-bcc') {
       row.getAttribute = key => key === 'title' ? 'Bcc' : 'To';
       row.querySelectorAll = () => {
@@ -515,7 +529,10 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           } }];
         }
         if (selector.includes('[role="alert"]') && scenario === 'share' && attached.length) {
-          return [{ closest: () => null, cloneNode: () => ({ textContent: 'Share with Schools', querySelectorAll: () => [] }) }];
+          return [{ closest: () => null, cloneNode: () => ({ textContent: 'Google Drive Share with Schools', querySelectorAll: () => [] }) }];
+        }
+        if (selector.includes('[name="from"]') && scenario.startsWith('from-')) {
+          return [{ value: scenario === 'from-only' ? 'alice-bob@example.com' : 'other@example.com', getAttribute: () => null }];
         }
         if (selector.includes('[email]')) return ['cc', 'bcc'].includes(scenario) && checks ?
           [...chips, { closest: () => null, getAttribute: () => 'extra@example.com' }] : chips;
@@ -547,18 +564,21 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const previous = { value: '舊草稿' };
     const subjects = [previous];
     const page = {
-      title: 'alice-bob@example.com - Gmail',
+      title: scenario === 'from-only' ? '' : 'alice-bob@example.com - Gmail',
       createElement: template,
       querySelectorAll: selector => {
         if (selector.includes('subjectbox')) return subjects;
+        if (selector.includes('alertdialog') && scenario === 'drive-name') {
+          return [{ innerText: 'Google Drive link', querySelectorAll: () => [], querySelector: () => null }];
+        }
         if (selector.includes('alertdialog') && scenario === 'query') {
           return [
             { innerText: 'Google Drive link', querySelector: key => key.includes('subjectbox') },
-            { innerText: 'Google Drive', querySelector: () => null }
+            { innerText: 'Sent via Google Drive', querySelector: () => null }
           ];
         }
         if (selector.includes('alertdialog') && scenario === 'share' && attached.length) {
-          return [{ innerText: 'Share with Schools 共用檔案', querySelector: () => null }];
+          return [{ innerText: 'Google Drive Share with Schools 共用檔案', querySelector: () => null }];
         }
         return [];
       },
@@ -579,7 +599,12 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     } } };
     const action = compose({ expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
-    if (['shared-bcc', 'file-out'].includes(scenario)) {
+    if (scenario.startsWith('from-')) {
+      await assert.rejects(action, /登入帳號/);
+      clock.mock.restore();
+      continue;
+    }
+    if (['shared-label', 'shared-bcc', 'file-out'].includes(scenario)) {
       await assert.rejects(action, /收件人欄位|附件欄位已移出/);
       assert.equal(attached.length, 0);
       assert.equal(input.files, undefined);
@@ -780,14 +805,18 @@ test('Gmail 註冊限制來源、工作階段擁有者與公文目錄', async ()
   await assert.rejects(context.bridgeGmailParent(request, sender));
   await assert.rejects(context.bridgeGmailParent(request, { ...preview, tab: { id: 2 } }));
   await assert.rejects(context.bridgeGmailParent({ ...request, documentNo: 'other' }, preview));
-  const announcement = { ...request, sessionToken: crypto.randomUUID() };
+  const announcement = { ...request, draft, sessionToken: crypto.randomUUID() };
   const announcementPage = { ...preview, url: context.chrome.runtime.getURL('src/announcement.html?embedded=1') };
   await assert.rejects(context.registerAnnouncementSession(announcement, { ...sender, id: 'other' }));
   await context.registerAnnouncementSession(announcement, sender);
+  const announcementKey = 'announcementDraft:' + announcement.sessionToken;
+  assert.equal(records[announcementKey].draft, draft);
+  assert.equal(records[announcementKey].origin, new URL(sender.url).origin);
   await assert.rejects(context.bridgeGmailParent(announcement, preview, true));
   await assert.rejects(context.bridgeGmailParent(announcement, { ...announcementPage, tab: { id: 2 } }, true));
   await context.bridgeGmailParent(announcement, announcementPage, true);
   await context.registerAnnouncementSession({ ...announcement, sessionToken: crypto.randomUUID() }, sender);
+  assert.equal(records[announcementKey], undefined);
   await assert.rejects(context.bridgeGmailParent(announcement, announcementPage, true));
   const result = await context.bridgeGmailParent(request, preview);
   assert.equal(helper.validateHelperReadResponse(result, 'sample.pdf').base64, 'YWJj');

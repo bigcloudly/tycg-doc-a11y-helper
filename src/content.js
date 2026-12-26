@@ -935,7 +935,7 @@ async function registerGmailPreview(draft, sessionToken, reopen, expectedVersion
 
 async function registerAnnouncementPreview(dialog, draft) {
   const sessionToken = crypto.randomUUID();
-  const result = await sendMessage({ type: 'REGISTER_ANNOUNCEMENT_SESSION', sessionToken, documentNo: draft.documentNo });
+  const result = await sendMessage({ type: 'REGISTER_ANNOUNCEMENT_SESSION', sessionToken, documentNo: draft.documentNo, draft });
   if (!result?.ok) throw new Error(result?.error || '無法建立公告工作階段。');
   gmailSessions.set(dialog, { sessionToken });
   return sessionToken;
@@ -975,15 +975,9 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
         .every(key => draft[key] === previous[key]);
       const sessionToken = sameSource ? gmailSessions.get(existing).sessionToken :
         await registerAnnouncementPreview(existing, draft);
-      if (replace) {
-        previewDrafts.set(existing, draft);
-        frame.contentWindow.postMessage({ type: prefix + '_DRAFT', draft, sessionToken }, origin);
-      } else {
-        previewDrafts.set(existing, { ...previous, rootFolder: draft.rootFolder,
-          archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
-        frame.contentWindow.postMessage({ type: prefix + '_REOPENED', documentNo: draft.documentNo, sessionToken,
-          rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder }, origin);
-      }
+      previewDrafts.set(existing, replace ? draft : { ...previous, rootFolder: draft.rootFolder,
+        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
+      frame.contentWindow.postMessage({ type: replace ? 'ANNOUNCEMENT_DRAFT' : 'ANNOUNCEMENT_REOPENED', sessionToken }, origin);
     }
     existing.showModal();
     return;
@@ -1012,8 +1006,7 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
   frame.title = gmail ? 'Gmail 寄送預覽' : '學校公告填寫';
   frame.src = chrome.runtime.getURL('src/' + kind + '.html?embedded=1');
   frame.addEventListener('load', () => frame.contentWindow.postMessage(
-    gmail ? { type: 'GMAIL_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken } :
-      { type: prefix + '_DRAFT', draft: previewDrafts.get(dialog), sessionToken: gmailSessions.get(dialog).sessionToken },
+    { type: prefix + '_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken },
     origin
   ), {once:true});
   bindPreviewBridge(dialog, frame, prefix, origin);
@@ -1097,7 +1090,8 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
       }
       dialog.close();
       setStatus('校網公告已發佈，正在接續一鍵簽辦…');
-      download.then(() => matches(collectDocumentData()) ? runOneClickFiling() : changed());
+      const expectedDraft = previewDrafts.get(dialog);
+      download.then(() => previewDrafts.get(dialog) === expectedDraft && matches(collectDocumentData()) ? runOneClickFiling() : changed());
       reply(null, { ok: true });
       return;
     }

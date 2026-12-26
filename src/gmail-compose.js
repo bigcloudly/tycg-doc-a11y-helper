@@ -49,11 +49,6 @@
     const fields = [];
     for (const input of box.querySelectorAll(recipientSelector)) {
       let row = input.closest(rowSelector) || input.parentElement;
-      if (row && hasCopyField(row)) {
-        row = input.parentElement;
-        while (row && row !== box && !hasCopyField(row) && row.parentElement !== box &&
-            !hasCopyField(row.parentElement)) row = row.parentElement;
-      }
       if (!row || row === box || hasCopyField(row)) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
@@ -66,7 +61,7 @@
     return fields.find(({ input }) => input.matches('input[peoplekit-id]')) || fields[0];
   }
 
-  function rejectCopyChip(chip, box, toRow) {
+  function rejectCopyChip(chip, box) {
     for (let node = chip; node; node = node.parentElement) {
       if (hasCopyAttribute(node)) {
         throw new Error('Gmail 草稿內容已變更，請確認副本及密件副本收件人。');
@@ -74,7 +69,7 @@
       if (node === box) break;
     }
     const group = chip.closest(rowSelector) || chip.parentElement;
-    if (group && group !== box && hasCopyField(group) && !toRow?.contains(chip)) {
+    if (group && group !== box && hasCopyField(group)) {
       throw new Error('Gmail 收件人與副本欄位混用。');
     }
   }
@@ -103,8 +98,9 @@
       throw new Error('Gmail 已切換帳號，請重新帶入。');
     }
     if (!rule) return;
-    const addresses = new Set();
-    const collect = text => {
+    const loginAddresses = new Set();
+    const fromAddresses = new Set();
+    const collect = (text, addresses = loginAddresses) => {
       for (const email of String(text || '').match(/[^\s<>()，,:;"]+@[a-z0-9.-]+/gi) || []) {
         if (helper.validateEmail(email)) addresses.add(email.toLowerCase());
       }
@@ -117,11 +113,13 @@
       collect(node.getAttribute('data-ogsr-up'));
     }
     for (const node of box?.querySelectorAll('[name="from"], [data-recipient-type="from"]') || []) {
-      collect(node.value);
-      collect(node.textContent);
-      collect(node.getAttribute('aria-label'));
+      collect(node.value, fromAddresses);
+      collect(node.textContent, fromAddresses);
+      collect(node.getAttribute('aria-label'), fromAddresses);
     }
-    if (addresses.size !== 1 || !helper.matchesExpectedGmailAccount([...addresses][0], rule)) {
+    const [loginEmail] = loginAddresses;
+    if (loginAddresses.size !== 1 || !helper.matchesExpectedGmailAccount(loginEmail, rule) ||
+        [...fromAddresses].some(addr => !helper.matchesExpectedGmailAccount(addr, rule))) {
       throw new Error('無法確認唯一 Gmail 登入帳號或與預期設定（' + rule + '）不符，已中止建立草稿。');
     }
   }
@@ -147,7 +145,7 @@
   }
 
   function checkDrive(page, box, body, originalLinks) {
-    const prompt = /Google 雲端硬碟連結|Google Drive link|send (?:it )?via Google Drive|sent via Google Drive|需要存取權|共用檔案|Share with|Anyone with the link|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
+    const prompt = /超過\s*25\s*MB|exceeds?\s+(?:the\s+)?25\s*MB|透過\s*Google\s*雲端硬碟傳送|改用\s*Google\s*雲端硬碟|以\s*Google\s*雲端硬碟連結傳送|sent\s+via\s+Google\s+Drive|send\s+(?:it\s+)?via\s+Google\s+Drive|Google\s*雲端硬碟.*(?:需要存取權|共用|權限)|(?:需要存取權|共用檔案|開啟連結共用).*Google\s*雲端硬碟|Google\s*Drive.*(?:Share\s+with|Anyone\s+with\s+the\s+link|need\s+access|access\s+permission)|(?:Share\s+with|Anyone\s+with\s+the\s+link).*Google\s*Drive/i;
     const dialogs = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const notices = box.querySelectorAll('[role="alert"], [role="status"], [aria-live], .aT, .vI, .dL, .aQA');
     const excluded = [bodySelector, subjectSelector, '.gmail_signature', fileSelector, chipSelector].join(', ');
@@ -157,10 +155,9 @@
       for (const node of copy.querySelectorAll(excluded)) node.remove();
       return prompt.test(copy.textContent);
     });
-    const drivePrompt = /Google 雲端硬碟|Google Drive|drive\.google\.com|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
     if ([...dialogs].some(dialog => dialog !== box &&
         !dialog.querySelector(subjectSelector) && !dialog.querySelector(bodySelector) &&
-        drivePrompt.test(dialog.innerText || dialog.textContent)) ||
+        (prompt.test(dialog.innerText || dialog.textContent) || driveLinksIn(dialog).length)) ||
         hasPrompt ||
         driveLinksIn(box).some(link => !body.contains(link)) ||
         [...driveLinks(body)].some(([href, count]) => count > (originalLinks.get(href) ?? 0))) {
@@ -293,7 +290,7 @@
       const actual = target ? toAddresses(target.row) : [];
       const chips = [...box.querySelectorAll(chipSelector)].filter(chip =>
         !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'));
-      for (const chip of chips) rejectCopyChip(chip, box, target?.row);
+      for (const chip of chips) rejectCopyChip(chip, box);
       if (chips.length !== actual.length || actual.length > expected.size ||
           new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
           (!waiting && actual.length !== expected.size) ||

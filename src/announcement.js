@@ -69,17 +69,28 @@ function applyDraft(draft) {
   updatePreviewSafe();
   updateSummary();
 }
-window.addEventListener('message', event => {
+let announcementRead = 0;
+window.addEventListener('message', async event => {
   if (window.parent === window || event.source !== window.parent ||
       !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
+  const { type, sessionToken } = event.data || {};
+  if (!['ANNOUNCEMENT_DRAFT', 'ANNOUNCEMENT_REOPENED'].includes(type) ||
+      typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken)) return;
+  const read = ++announcementRead;
+  const key = 'announcementDraft:' + sessionToken;
+  const records = await chrome.storage.session.get(key).catch(() => null);
+  const session = records?.[key];
+  if (read !== announcementRead || session?.origin !== event.origin ||
+      !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now() || !session.draft) return;
+  const { draft } = session;
   if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
     // Attachments may have been downloaded since this window was last shown.
-    if (event.data.documentNo !== currentDraftMeta.documentNo) return;
-    announcementToken = event.data.sessionToken;
+    if (draft.documentNo !== currentDraftMeta.documentNo) return;
+    announcementToken = sessionToken;
     const paths = {
-      browserFolder: String(event.data.browserFolder || ''),
-      rootFolder: String(event.data.rootFolder || ''),
-      archiveFolder: String(event.data.archiveFolder || '')
+      browserFolder: String(draft.browserFolder || ''),
+      rootFolder: String(draft.rootFolder || ''),
+      archiveFolder: String(draft.archiveFolder || '')
     };
     if (Object.keys(paths).some(key => paths[key] !== currentDraftMeta[key])) {
       currentDraftMeta = { ...currentDraftMeta, ...paths };
@@ -94,10 +105,9 @@ window.addEventListener('message', event => {
     if (!attachmentsBusy) prepareAttachments().catch(() => {});
     return;
   }
-  if (event.data?.type !== 'ANNOUNCEMENT_DRAFT') return;
-  announcementToken = event.data.sessionToken;
+  announcementToken = sessionToken;
   parentDraftReceived = true;
-  applyDraft(event.data.draft);
+  applyDraft(draft);
   if (!inspected && !connectInFlight) report('已帶入目前公文的主旨與公告 HTML。');
 });
 if (new URLSearchParams(location.search).has('embedded')) {

@@ -48,7 +48,7 @@ async function cleanGmailDrafts(now, tabId, url) {
   const records = await chrome.storage.session.get(null);
   const remove = [];
   for (const [key, record] of Object.entries(records)) {
-    if (!key.startsWith('gmailDraft:') && !key.startsWith('announcementSession:')) continue;
+    if (!key.startsWith('gmailDraft:') && !key.startsWith('announcementSession:') && !key.startsWith('announcementDraft:')) continue;
     if (!(record?.expiresAt > now) || (record.tabId === tabId && tabId !== undefined && (url === undefined || record.tabUrl !== url))) {
       remove.push(key);
       delete records[key];
@@ -157,10 +157,10 @@ async function registerGmailDraft(message, sender) {
 }
 
 async function registerAnnouncementSession(message, sender) {
-  const { sessionToken, documentNo } = message;
+  const { sessionToken, documentNo, draft } = message;
   const allowed = /^https:\/\/(edms|odis)\.tycg\.gov\.tw\//;
   if (sender.id !== chrome.runtime.id || !allowed.test(sender.tab?.url) || !allowed.test(sender.url) ||
-      !Number.isInteger(sender.frameId) || typeof documentNo !== 'string' ||
+      !Number.isInteger(sender.frameId) || typeof documentNo !== 'string' || draft?.documentNo !== documentNo ||
       typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken)) {
     throw new Error('公告工作階段來源不正確。');
   }
@@ -171,10 +171,17 @@ async function registerAnnouncementSession(message, sender) {
     const owner = [sender.tab.id, sender.frameId, sender.documentId].join(':');
     if (records[key]) throw new Error('公告工作階段已存在。');
     const previous = Object.keys(records).filter(k => k.startsWith('announcementSession:') && records[k].owner === owner);
-    if (previous.length) await chrome.storage.session.remove(previous);
-    await chrome.storage.session.set({ [key]: {
-      owner, tabId: sender.tab.id, tabUrl: sender.tab.url, draft: { documentNo }, expiresAt: now + GMAIL_DRAFT_TTL_MS
-    } });
+    const session = {
+      owner, tabId: sender.tab.id, tabUrl: sender.tab.url,
+      origin: new URL(sender.url).origin, expiresAt: now + GMAIL_DRAFT_TTL_MS
+    };
+    await chrome.storage.session.set({
+      [key]: { ...session, draft: { documentNo } },
+      ['announcementDraft:' + sessionToken]: { ...session, draft }
+    });
+    if (previous.length) {
+      await chrome.storage.session.remove(previous.flatMap(k => [k, k.replace('announcementSession:', 'announcementDraft:')]));
+    }
     return { ok: true };
   });
 }
