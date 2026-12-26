@@ -30,13 +30,17 @@
     field.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
   }
 
+  const copy = /\bbcc\b|\bcc\b|\u526f\u672c|\u5bc6\u4ef6\u526f\u672c/i;
+  function hasCopyAttribute(node) {
+    return ['name', 'aria-label', 'title', 'data-recipient-type'].some(key =>
+      copy.test(node.getAttribute(key) || ''));
+  }
+
   function hasCopyField(row) {
-    const copy = /\bbcc\b|\bcc\b|副本/i;
     const labels = 'label, [role="rowheader"], td, [role="button"], button';
-    const fields = 'input, textarea, [aria-label], [data-recipient-type], [title]';
-    return [...row.querySelectorAll(fields + ', ' + labels)]
-      .some(node => ['name', 'aria-label', 'title', 'data-recipient-type'].some(key =>
-        copy.test(node.getAttribute(key) || '')) ||
+    const fields = '[name], [aria-label], [data-recipient-type], [title]';
+    return [row, ...row.querySelectorAll(fields + ', ' + labels)]
+      .some(node => hasCopyAttribute(node) ||
         (node.matches(labels) && !node.closest(chipSelector) &&
           !node.querySelector(chipSelector) && copy.test(node.textContent)));
   }
@@ -63,16 +67,15 @@
   }
 
   function rejectCopyChip(chip, box, toRow) {
-    const group = chip.closest(rowSelector) || chip.parentElement;
-    if (group && group !== box && hasCopyField(group) && !toRow?.contains(chip)) {
-      throw new Error('Gmail 收件人與副本欄位混用。');
-    }
     for (let node = chip; node; node = node.parentElement) {
-      if (['data-recipient-type', 'name', 'aria-label'].some(key =>
-        /\bbcc\b|\bcc\b|副本/i.test(node.getAttribute(key) || ''))) {
+      if (hasCopyAttribute(node)) {
         throw new Error('Gmail 草稿內容已變更，請確認副本及密件副本收件人。');
       }
       if (node === box) break;
+    }
+    const group = chip.closest(rowSelector) || chip.parentElement;
+    if (group && group !== box && hasCopyField(group) && !toRow?.contains(chip)) {
+      throw new Error('Gmail 收件人與副本欄位混用。');
     }
   }
 
@@ -146,21 +149,19 @@
   function checkDrive(page, box, body, originalLinks) {
     const prompt = /Google 雲端硬碟連結|Google Drive link|send (?:it )?via Google Drive|sent via Google Drive|需要存取權|共用檔案|Share with|Anyone with the link|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
     const dialogs = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-    const copy = box.cloneNode(true);
-    for (const node of copy.querySelectorAll([bodySelector, subjectSelector, '.gmail_signature', fileSelector].join(', '))) {
-      node.remove();
-    }
-    for (const input of copy.querySelectorAll(recipientSelector)) {
-      const row = input.closest(rowSelector);
-      if (row && row !== copy) row.remove();
-      else input.remove();
-    }
-    for (const chip of copy.querySelectorAll(chipSelector)) chip.remove();
+    const notices = box.querySelectorAll('[role="alert"], [role="status"], [aria-live], .aT, .vI, .dL, .aQA');
+    const excluded = [bodySelector, subjectSelector, '.gmail_signature', fileSelector, chipSelector].join(', ');
+    const hasPrompt = [...notices].some(notice => {
+      if (notice === body || body.contains(notice) || notice.closest(excluded)) return false;
+      const copy = notice.cloneNode(true);
+      for (const node of copy.querySelectorAll(excluded)) node.remove();
+      return prompt.test(copy.textContent);
+    });
     const drivePrompt = /Google 雲端硬碟|Google Drive|drive\.google\.com|exceeds? (?:the )?25 MB|超過\s*25 MB/i;
     if ([...dialogs].some(dialog => dialog !== box &&
         !dialog.querySelector(subjectSelector) && !dialog.querySelector(bodySelector) &&
         drivePrompt.test(dialog.innerText || dialog.textContent)) ||
-        prompt.test(copy.textContent) ||
+        hasPrompt ||
         driveLinksIn(box).some(link => !body.contains(link)) ||
         [...driveLinks(body)].some(([href, count]) => count > (originalLinks.get(href) ?? 0))) {
       throw new Error('偵測到 Google Drive 連結或分享權限要求，已停止操作。系統不會自動開放分享權限，請於 Gmail 手動確認。');
@@ -308,7 +309,7 @@
       const { input } = await waitFor(findTo, missingTo);
       const checkInput = () => {
         checkTarget();
-        if (!input.isConnected || !box.contains(input)) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
+        if (!input.isConnected || !box.contains(input) || toField(box)?.input !== input) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
       };
       await ensureActive(() => { checkInput(); checkDraftState(); });
       setValue(input, email, () => { checkInput(); checkDraftState(input); });

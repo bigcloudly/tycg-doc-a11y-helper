@@ -12,21 +12,21 @@ let archiveSourceMode = 'helper';
 let savedLastChoices = {};
 let savedPresets = {};
 let rememberChoices = true;
-const parentFileWaiters = new Map();
+let announcementToken;
 const ATTACHMENT_POLL_MS = 3000;
 const DOWNLOADING = '正在下載公文附件';
-let downloadFinished = null;
-let pendingDownloadRequest = null;
-let parentRequestSeq = 1;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-function requestParentBrowserFiles(type, payload = {}) {
-  if (window.parent === window) return Promise.resolve(null);
-  return new Promise(resolve => {
-    const requestId = `req-${parentRequestSeq++}`;
-    const timer = setTimeout(() => { parentFileWaiters.delete(requestId); resolve(null); }, 4000);
-    parentFileWaiters.set(requestId, data => { clearTimeout(timer); resolve(data); });
-    window.parent.postMessage({ type, requestId, documentNo: currentDraftMeta.documentNo, ...payload }, '*');
-  });
+async function requestParentBrowserFiles(action, payload = {}) {
+  if (window.parent === window || !announcementToken) return null;
+  const sessionToken = announcementToken;
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'ANNOUNCEMENT_PARENT_BRIDGE', action, sessionToken, documentNo: currentDraftMeta.documentNo, payload
+    });
+    return sessionToken === announcementToken ? result : null;
+  } catch (error) {
+    return { ok: false, error: error.message, text: error.message };
+  }
 }
 let originalTitle = '';
 function showTitleChoice() {
@@ -46,9 +46,6 @@ function applyDraft(draft) {
   lastPublished = null;
   attachmentRun++;
   attachmentsBusy = '';
-  pendingDownloadRequest = null;
-  downloadFinished?.({ ok: false, cancelled: true });
-  downloadFinished = null;
   resolvedArchiveFolder = '';
   attachmentChoices.clear();
   $('archive-files')?.querySelectorAll('label').forEach(label => label.remove());
@@ -75,14 +72,10 @@ function applyDraft(draft) {
 window.addEventListener('message', event => {
   if (window.parent === window || event.source !== window.parent ||
       !/^https:\/\/(edms|odis)\.tycg\.gov\.tw$/.test(event.origin)) return;
-  if (event.data?.type === 'ANNOUNCEMENT_BROWSER_FILES' || event.data?.type === 'ANNOUNCEMENT_BROWSER_FILE_DATA') {
-    const waiter = parentFileWaiters.get(event.data.requestId);
-    if (waiter) { parentFileWaiters.delete(event.data.requestId); waiter(event.data); }
-    return;
-  }
   if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
     // Attachments may have been downloaded since this window was last shown.
     if (event.data.documentNo !== currentDraftMeta.documentNo) return;
+    announcementToken = event.data.sessionToken;
     const paths = {
       browserFolder: String(event.data.browserFolder || ''),
       rootFolder: String(event.data.rootFolder || ''),
@@ -92,9 +85,6 @@ window.addEventListener('message', event => {
       currentDraftMeta = { ...currentDraftMeta, ...paths };
       attachmentRun++;
       attachmentsBusy = attachmentsBusyAcknowledged = '';
-      pendingDownloadRequest = null;
-      downloadFinished?.({ ok: false, cancelled: true });
-      downloadFinished = null;
       resolvedArchiveFolder = '';
       archiveSourceMode = '';
       attachmentChoices.clear();
@@ -104,14 +94,8 @@ window.addEventListener('message', event => {
     if (!attachmentsBusy) prepareAttachments().catch(() => {});
     return;
   }
-  if (event.data?.type === 'ANNOUNCEMENT_DOWNLOAD_DONE') {
-    if (pendingDownloadRequest && event.data.requestId === pendingDownloadRequest.requestId &&
-        event.data.documentNo === currentDraftMeta.documentNo) {
-      downloadFinished?.(event.data);
-    }
-    return;
-  }
   if (event.data?.type !== 'ANNOUNCEMENT_DRAFT') return;
+  announcementToken = event.data.sessionToken;
   parentDraftReceived = true;
   applyDraft(event.data.draft);
   if (!inspected && !connectInFlight) report('已帶入目前公文的主旨與公告 HTML。');
@@ -694,9 +678,10 @@ async function loadArchiveAttachments(run = attachmentRun) {
   }
   if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
   if (!rawFiles.length && window.parent !== window) {
-    const browserData = await requestParentBrowserFiles('ANNOUNCEMENT_LIST_BROWSER_FILES');
+    const browserData = await requestParentBrowserFiles('LIST_BROWSER_FILES');
     if (current !== currentDraftMeta || run !== attachmentRun) return { files: [], reports: [], folder: '' };
-    if (browserData?.files?.length) {
+    if (browserData?.files?.length && validFilename(browserData.folderName)) {
+      folder = browserData.folderName;
       sourceMode = 'browser';
       rawFiles = browserData.files;
     }
@@ -816,16 +801,10 @@ async function prepareAttachments() {
   if (!ready && window.parent !== window && currentDraftMeta.rootFolder) {
     attachmentsBusy = DOWNLOADING;
     setAttachmentsHint(`${DOWNLOADING}，完成後會自動列在這裡。您可以先核對標題與內容。`);
-    const result = await new Promise(resolve => {
-      const requestId = 'dl-' + parentRequestSeq++;
-      pendingDownloadRequest = { requestId, run };
-      downloadFinished = resolve;
-      window.parent.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS', requestId, documentNo: currentDraftMeta.documentNo,
-        mode: hasOriginal ? 'attachments' : 'all' }, '*');
+    const result = await requestParentBrowserFiles('DOWNLOAD_ATTACHMENTS', {
+      mode: hasOriginal ? 'attachments' : 'all'
     });
     if (run !== attachmentRun) return;
-    pendingDownloadRequest = null;
-    downloadFinished = null;
     attachmentsBusy = '';
     if (!result?.ok) failure = result?.text || '附件下載沒有完成。';
   }
@@ -838,8 +817,12 @@ function checkAttachmentsReady() {
   attachmentsBusyAcknowledged = attachmentsBusy;
   throw new Error(`${attachmentsBusy}，還沒有發佈。請等附件清單更新後再按發佈；若不需要等，再按一次就會以目前勾選的附件發佈。`);
 }
-function base64ToBlob(base64, filename) {
+function base64ToBlob(base64, filename, expectedSize) {
   const binary = atob(base64);
+  if (arguments.length === 3 && (!Number.isSafeInteger(expectedSize) || binary.length !== expectedSize ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length % 4)) {
+    throw new Error('附件資料格式或大小錯誤。');
+  }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const ext = (filename.split('.').pop() || '').toLowerCase();
@@ -882,10 +865,10 @@ async function collectSelectedAttachments() {
     check();
     if (!validFilename(filename)) throw new Error('附件檔名無效。');
     if (snapSource === 'browser') {
-      const data = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename });
+      const data = await requestParentBrowserFiles('READ_BROWSER_FILE', { filename, expectedSubFolder: snapFolder });
       check();
-      if (!data?.ok || !data.buffer) throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
-      files.push({ name: filename, blob: new Blob([data.buffer], { type: data.mime || 'application/octet-stream' }) });
+      if (!data?.ok || data.name !== filename || typeof data.base64 !== 'string') throw new Error(`無法讀取附件「${filename}」：${data?.error || '未知錯誤'}`);
+      files.push({ name: filename, blob: base64ToBlob(data.base64, filename, data.size) });
       continue;
     }
     if (!await approvedRoot(snapFolder, unchanged)) {
@@ -1302,10 +1285,10 @@ async function insertOcr(filename, file, snapshot = {
     if (!validFilename(filename)) throw new Error('圖片檔名無效。');
     report(`正在使用本機 OCR 辨識「${filename}」…`);
     if (!file && ocrSource === 'browser') {
-      const data = await requestParentBrowserFiles('ANNOUNCEMENT_READ_BROWSER_FILE', { filename });
+      const data = await requestParentBrowserFiles('READ_BROWSER_FILE', { filename, expectedSubFolder: ocrFolder });
       if (!unchanged()) return;
-      if (!data?.ok || !data.buffer) throw new Error(`無法讀取圖片「${filename}」。`);
-      file = new Blob([data.buffer], { type: data.mime || 'image/jpeg' });
+      if (!data?.ok || data.name !== filename || typeof data.base64 !== 'string') throw new Error(`無法讀取圖片「${filename}」。`);
+      file = base64ToBlob(data.base64, filename, data.size);
     }
     const payload = { filename, maxPages: 2 };
     if (file) {
@@ -1441,7 +1424,7 @@ if ($('sync-update')) handle('sync-update', async () => {
 });
 if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () => {
   if (window.parent !== window) {
-    window.parent.postMessage({ type: 'ANNOUNCEMENT_POST_FILE', documentNo: lastPublished?.documentNo }, '*');
+    if (lastPublished?.documentNo === currentDraftMeta.documentNo) requestParentBrowserFiles('POST_FILE');
   }
 });
 handle('fill',async()=>{

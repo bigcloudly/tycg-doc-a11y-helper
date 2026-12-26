@@ -48,7 +48,7 @@ async function cleanGmailDrafts(now, tabId, url) {
   const records = await chrome.storage.session.get(null);
   const remove = [];
   for (const [key, record] of Object.entries(records)) {
-    if (!key.startsWith('gmailDraft:')) continue;
+    if (!key.startsWith('gmailDraft:') && !key.startsWith('announcementSession:')) continue;
     if (!(record?.expiresAt > now) || (record.tabId === tabId && tabId !== undefined && (url === undefined || record.tabUrl !== url))) {
       remove.push(key);
       delete records[key];
@@ -156,30 +156,63 @@ async function registerGmailDraft(message, sender) {
   }
 }
 
-async function bridgeGmailParent(message, sender) {
-  const { sessionToken, action, documentNo, payload } = message;
-  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('src/gmail.html?embedded=1') ||
-      typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken) ||
-      !['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action)) {
-    throw new Error('Gmail 附件請求來源不正確。');
+async function registerAnnouncementSession(message, sender) {
+  const { sessionToken, documentNo } = message;
+  const allowed = /^https:\/\/(edms|odis)\.tycg\.gov\.tw\//;
+  if (sender.id !== chrome.runtime.id || !allowed.test(sender.tab?.url) || !allowed.test(sender.url) ||
+      !Number.isInteger(sender.frameId) || typeof documentNo !== 'string' ||
+      typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken)) {
+    throw new Error('公告工作階段來源不正確。');
   }
-  const key = 'gmailDraft:' + sessionToken;
+  return queueGmailStorage(async () => {
+    const now = Date.now();
+    const records = await cleanGmailDrafts(now);
+    const key = 'announcementSession:' + sessionToken;
+    const owner = [sender.tab.id, sender.frameId, sender.documentId].join(':');
+    if (records[key]) throw new Error('公告工作階段已存在。');
+    const previous = Object.keys(records).filter(k => k.startsWith('announcementSession:') && records[k].owner === owner);
+    if (previous.length) await chrome.storage.session.remove(previous);
+    await chrome.storage.session.set({ [key]: {
+      owner, tabId: sender.tab.id, tabUrl: sender.tab.url, draft: { documentNo }, expiresAt: now + GMAIL_DRAFT_TTL_MS
+    } });
+    return { ok: true };
+  });
+}
+
+async function bridgeGmailParent(message, sender, announcement = false) {
+  const page = announcement ? 'announcement' : 'gmail';
+  const { sessionToken, action, documentNo, payload } = message;
+  if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('src/' + page + '.html?embedded=1') ||
+      typeof sessionToken !== 'string' || !/^[a-f0-9-]{36}$/.test(sessionToken) ||
+      (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
+        !(announcement && action === 'POST_FILE'))) {
+    throw new Error((announcement ? '公告' : 'Gmail') + ' 附件請求來源不正確。');
+  }
+  const key = (announcement ? 'announcementSession:' : 'gmailDraft:') + sessionToken;
   const record = (await chrome.storage.session.get(key))[key];
   const owner = record?.owner?.match(/^(\d+):(\d+):/);
   if (!owner || !(record.expiresAt > Date.now()) || record.draft.documentNo !== documentNo ||
       Number(owner[1]) !== record.tabId || sender.tab?.id !== record.tabId) {
-    throw new Error('Gmail 工作階段已失效或公文已變更。');
+    throw new Error((announcement ? '公告' : 'Gmail') + ' 工作階段已失效或公文已變更。');
   }
   const result = await chrome.tabs.sendMessage(record.tabId, {
-    type: 'GMAIL_BRIDGE_REQUEST', sessionToken, action, documentNo, payload
+    type: announcement ? 'ANNOUNCEMENT_BRIDGE_REQUEST' : 'GMAIL_BRIDGE_REQUEST', sessionToken, action, documentNo, payload
   }, { frameId: Number(owner[2]) });
   const current = (await chrome.storage.session.get(key))[key];
   if (!result || current?.owner !== record.owner || current.draftVersion !== record.draftVersion ||
-      !(current.expiresAt > Date.now())) throw new Error('Gmail 工作階段已變更，請重新掃描。');
+      !(current.expiresAt > Date.now())) throw new Error((announcement ? '公告' : 'Gmail') + ' 工作階段已變更，請重新掃描。');
   return result;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'REGISTER_ANNOUNCEMENT_SESSION') {
+    registerAnnouncementSession(message, sender).then(sendResponse, replyFailed(sendResponse));
+    return true;
+  }
+  if (message?.type === 'ANNOUNCEMENT_PARENT_BRIDGE') {
+    bridgeGmailParent(message, sender, true).then(sendResponse, replyFailed(sendResponse));
+    return true;
+  }
   if (message?.type === 'GMAIL_PARENT_BRIDGE') {
     bridgeGmailParent(message, sender).then(sendResponse, replyFailed(sendResponse));
     return true;

@@ -292,15 +292,16 @@ async function listFiles() {
     names.add(file.name.toLowerCase());
   }
   if (current !== draft) throw new Error('公文已變更，請重新掃描。');
-  return { folder: '', files: response.files };
+  const browserSubFolder = response.files.length ? GmailHelper.checkFilename(response.folderName) : '';
+  return { folder: '', files: response.files, browserSubFolder };
 }
 
-function sourceKey(folder) {
-  return folder || 'browser:' + draft.browserFolder;
+function sourceKey(folder, browserSubFolder = '') {
+  return folder || 'browser:' + JSON.stringify([draft.browserFolder, browserSubFolder]);
 }
 
 function renderFiles(result) {
-  const key = sourceKey(result.folder);
+  const key = sourceKey(result.folder, result.browserSubFolder);
   const previous = new Map([...$('archive-files').querySelectorAll('input')].map(input => [input.value, input.checked]));
   $('archive-files').replaceChildren();
   if (archive.sourceKey !== key) previous.clear();
@@ -319,9 +320,9 @@ function renderFiles(result) {
   updateSummary();
 }
 
-async function readArchiveFile(file, folder) {
+async function readArchiveFile(file, folder, browserSubFolder = archive.browserSubFolder) {
   const current = draft;
-  if (archive.sourceKey !== sourceKey(folder) || archive.folder !== folder || !archive.files.includes(file)) {
+  if (archive.sourceKey !== sourceKey(folder, browserSubFolder) || archive.browserSubFolder !== browserSubFolder || archive.folder !== folder || !archive.files.includes(file)) {
     throw new Error('附件來源已變更，請重新掃描。');
   }
   if (file.size > GmailHelper.maxBytes) throw new Error('單一附件不可超過 25 MB。');
@@ -336,7 +337,8 @@ async function readArchiveFile(file, folder) {
     if (result.size !== file.size) throw new Error('附件已變更，請重新掃描。');
     return result;
   }
-  const data = await requestParent('READ_BROWSER_FILE', { filename: GmailHelper.checkFilename(file.name) });
+  const data = await requestParent('READ_BROWSER_FILE', { filename: GmailHelper.checkFilename(file.name),
+    expectedSubFolder: GmailHelper.checkFilename(browserSubFolder) });
   if (current !== draft || data.ok !== true || data.name !== file.name || data.size !== file.size) {
     throw new Error('無法讀取附件 ' + file.name + '，請重新掃描。');
   }
@@ -443,6 +445,7 @@ async function checkGmailTab(tabId) {
 $('compose').onclick = async () => {
   if (composing) return;
   const selectedFolder = archive.folder;
+  const selectedSubFolder = archive.browserSubFolder;
   const selectedSourceKey = archive.sourceKey;
   composing = true;
   $('rescan').disabled = true;
@@ -452,7 +455,8 @@ $('compose').onclick = async () => {
   const expired = '草稿已逾期或清除，請重新開啟公文。';
   const updated = '草稿已更新，請重新確認後再帶入 Gmail。';
   function checkDraft() {
-    if (archive.folder !== selectedFolder || archive.sourceKey !== selectedSourceKey) {
+    if (archive.folder !== selectedFolder || archive.sourceKey !== selectedSourceKey ||
+        archive.browserSubFolder !== selectedSubFolder) {
       throw new Error('附件來源已變更，請重新掃描。');
     }
     if (accountChanged) throw new Error('預期寄件帳號設定已變更，請重新確認後再帶入。');
@@ -502,7 +506,7 @@ $('compose').onclick = async () => {
     checkDraft();
     const attachments = [];
     for (const file of files) {
-      attachments.push(await readArchiveFile(file, selectedFolder));
+      attachments.push(await readArchiveFile(file, selectedFolder, selectedSubFolder));
       checkDraft();
     }
     for (const file of manual) {

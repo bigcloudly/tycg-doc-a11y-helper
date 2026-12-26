@@ -933,6 +933,14 @@ async function registerGmailPreview(draft, sessionToken, reopen, expectedVersion
   return { sessionToken: result.sessionToken, draftVersion: result.draftVersion };
 }
 
+async function registerAnnouncementPreview(dialog, draft) {
+  const sessionToken = crypto.randomUUID();
+  const result = await sendMessage({ type: 'REGISTER_ANNOUNCEMENT_SESSION', sessionToken, documentNo: draft.documentNo });
+  if (!result?.ok) throw new Error(result?.error || '無法建立公告工作階段。');
+  gmailSessions.set(dialog, { sessionToken });
+  return sessionToken;
+}
+
 async function showIntegratedPreview(kind, draft, replaceExisting) {
   const gmail = kind === 'gmail';
   const prefix = kind.toUpperCase();
@@ -962,14 +970,20 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
       gmailSessions.set(existing, session);
       previewDrafts.set(existing, next);
       frame.contentWindow.postMessage({ type: replace ? 'GMAIL_DRAFT' : 'GMAIL_REOPENED', sessionToken }, origin);
-    } else if (replace) {
-      previewDrafts.set(existing, draft);
-      frame.contentWindow.postMessage({ type: prefix + '_DRAFT', draft }, origin);
     } else {
-      previewDrafts.set(existing, { ...previous, rootFolder: draft.rootFolder,
-        archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
-      frame.contentWindow.postMessage({ type: prefix + '_REOPENED', documentNo: draft.documentNo,
-        rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder }, origin);
+      const sameSource = !replace && ['browserFolder', 'rootFolder', 'archiveFolder']
+        .every(key => draft[key] === previous[key]);
+      const sessionToken = sameSource ? gmailSessions.get(existing).sessionToken :
+        await registerAnnouncementPreview(existing, draft);
+      if (replace) {
+        previewDrafts.set(existing, draft);
+        frame.contentWindow.postMessage({ type: prefix + '_DRAFT', draft, sessionToken }, origin);
+      } else {
+        previewDrafts.set(existing, { ...previous, rootFolder: draft.rootFolder,
+          archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder });
+        frame.contentWindow.postMessage({ type: prefix + '_REOPENED', documentNo: draft.documentNo, sessionToken,
+          rootFolder: draft.rootFolder, archiveFolder: draft.archiveFolder, browserFolder: draft.browserFolder }, origin);
+      }
     }
     existing.showModal();
     return;
@@ -982,6 +996,7 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
       sendMessage({ type: 'CLEAR_GMAIL_DRAFT', sessionToken }).catch(() => {});
     });
   }
+  if (!gmail) await registerAnnouncementPreview(dialog, draft);
   dialog.id = id;
   previewDrafts.set(dialog, draft);
   dialog.setAttribute('aria-labelledby', 'tycg-' + kind + '-heading');
@@ -997,7 +1012,9 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
   frame.title = gmail ? 'Gmail 寄送預覽' : '學校公告填寫';
   frame.src = chrome.runtime.getURL('src/' + kind + '.html?embedded=1');
   frame.addEventListener('load', () => frame.contentWindow.postMessage(
-    gmail ? { type: 'GMAIL_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken } : {type:prefix + '_DRAFT',draft}, chrome.runtime.getURL('')
+    gmail ? { type: 'GMAIL_DRAFT', sessionToken: gmailSessions.get(dialog).sessionToken } :
+      { type: prefix + '_DRAFT', draft: previewDrafts.get(dialog), sessionToken: gmailSessions.get(dialog).sessionToken },
+    origin
   ), {once:true});
   bindPreviewBridge(dialog, frame, prefix, origin);
   dialog.append(header,frame);
@@ -1006,61 +1023,64 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
   dialog.showModal();
 }
 
-async function browserArchiveFiles(data, filename) {
+async function browserArchiveFiles(data, filename, expectedSubFolder) {
+  const checkFilename = name => {
+    if (typeof name !== 'string' || !name || name.length > 255 ||
+        /[<>:"\/\\|?*\x00-\x1f\x7f-\x9f]|\.\.|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+      throw new Error('檔名不安全。');
+    }
+    return name;
+  };
   if (!hasVerifiableDocumentIdentity(data)) {
     if (filename !== undefined) throw new Error("缺少公文識別資料，請手動選擇附件。");
     return { files: [] };
   }
+  let sub;
+  if (filename !== undefined) {
+    checkFilename(filename);
+    checkFilename(expectedSubFolder);
+    if (!/^\d{7}-/.test(expectedSubFolder) ||
+        archiveFolderTail(expectedSubFolder) !== archiveFolderTail(buildArchiveFolderName(data))) {
+      throw new Error('附件子目錄與公文不符。');
+    }
+    sub = await selectedDirectoryHandle.getDirectoryHandle(expectedSubFolder);
+    if (sub.name !== expectedSubFolder) throw new Error('附件子目錄已變更。');
+    const handle = await sub.getFileHandle(filename);
+    const file = await handle.getFile();
+    return { ok: true, name: file.name, buffer: await file.arrayBuffer(), mime: file.type || '' };
+  }
   if (!selectedDirectoryHandle) return { files: [] };
-  const sub = await findBrowserArchiveFolder(data) ||
+  sub = await findBrowserArchiveFolder(data) ||
     await selectedDirectoryHandle.getDirectoryHandle(buildArchiveFolderName(data)).catch(error => {
       if (error.name === 'NotFoundError') return null;
       throw error;
     });
   if (!sub) return { files: [] };
-  if (filename !== undefined) {
-    if (typeof filename !== 'string' || !filename || /[\/\\\x00-\x1f\x7f-\x9f]|\.\.|^\.$/.test(filename)) {
-      throw new Error('檔名不安全。');
-    }
-    const handle = await sub.getFileHandle(filename);
-    const file = await handle.getFile();
-    return { ok: true, name: file.name, buffer: await file.arrayBuffer(), mime: file.type || '' };
-  }
   const files = [];
   for await (const [name, handle] of sub.entries()) {
     if (handle.kind !== 'file') continue;
     const file = await handle.getFile();
     files.push({ name, size: file.size, ext: name.match(/\.[^.]+$/)?.[0].toLowerCase() || '' });
   }
-  return { files };
+  return { files, folderName: sub.name };
 }
 
 function bindPreviewBridge(dialog, frame, prefix, origin) {
   let download = Promise.resolve();
   const gmail = prefix === 'GMAIL';
-  if (gmail) {
-    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-      if (message?.type !== 'GMAIL_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
-          !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
-      const { action, documentNo, payload } = message;
-      if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action)) return;
-      const reply = (_, result) => sendResponse(result);
-      handle('GMAIL_' + action, documentNo, payload?.filename, payload?.mode, reply)
-        .catch(error => sendResponse({ ok: false, error: error.message }));
-      return true;
-    });
-  } else {
-    window.addEventListener('message', event => {
-      if (event.source !== frame.contentWindow || event.origin !== origin.replace(/\/$/, '')) return;
-      const { type, requestId, filename, documentNo, mode } = event.data || {};
-      const reply = (suffix, payload) => frame.contentWindow.postMessage({
-        type: prefix + suffix, requestId, documentNo, ...payload
-      }, origin);
-      return handle(type, documentNo, filename, mode, reply);
-    });
-  }
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type !== prefix + '_BRIDGE_REQUEST' || sender.id !== chrome.runtime.id ||
+        !message.sessionToken || gmailSessions.get(dialog)?.sessionToken !== message.sessionToken) return;
+    const { action, documentNo, payload } = message;
+    if (!['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS'].includes(action) &&
+        !(action === 'POST_FILE' && !gmail)) return;
+    const reply = (_, result) => sendResponse(result);
+    handle(prefix + '_' + action, documentNo, payload?.filename, payload?.mode, reply, payload?.expectedSubFolder)
+      .catch(error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  });
 
-  async function handle(type, documentNo, filename, mode, reply) {
+  async function handle(type, documentNo, filename, mode, reply, expectedSubFolder) {
     const matches = data => {
       const current = previewDrafts.get(dialog);
       return typeof documentNo === 'string' && current.documentNo === documentNo &&
@@ -1071,10 +1091,14 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
     };
     if (type === 'ANNOUNCEMENT_POST_FILE' && !gmail) {
       const changed = () => setStatus('目前頁面的公文已變更，請重新核對簽辦公文。');
-      if (!matches(collectDocumentData())) return changed();
+      if (!matches(collectDocumentData())) {
+        changed();
+        return reply(null, { ok: false });
+      }
       dialog.close();
       setStatus('校網公告已發佈，正在接續一鍵簽辦…');
       download.then(() => matches(collectDocumentData()) ? runOneClickFiling() : changed());
+      reply(null, { ok: true });
       return;
     }
     const reading = type === prefix + '_READ_BROWSER_FILE';
@@ -1105,16 +1129,16 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
           }
         };
         checkSource();
-        const result = await browserArchiveFiles(data, reading ? filename : undefined);
+        const result = await browserArchiveFiles(data, reading ? filename : undefined, expectedSubFolder);
         checkSource();
-        if (gmail && reading) {
+        if (reading) {
           const bytes = new Uint8Array(result.buffer);
-          if (bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
+          if (gmail && bytes.length > 25 * 1024 * 1024) throw new Error('單一附件不可超過 25 MB。');
           let binary = '';
           for (let offset = 0; offset < bytes.length; offset += 32768) {
             binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
           }
-          return reply(suffix, { ok: true, name: result.name, size: bytes.length, base64: btoa(binary) });
+          return reply(suffix, { ok: true, name: result.name, size: bytes.length, mime: result.mime, base64: btoa(binary) });
         }
         reply(suffix, result);
       } catch (error) {

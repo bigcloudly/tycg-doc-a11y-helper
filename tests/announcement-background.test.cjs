@@ -231,6 +231,12 @@ function createHarness(options = {}) {
   };
 
   const parentMessages = [];
+  chrome.runtime = { sendMessage(message) {
+    assert.equal(message.type, 'ANNOUNCEMENT_PARENT_BRIDGE');
+    assert.ok(message.sessionToken);
+    if (message.action === 'LIST_BROWSER_FILES') return { files: [] };
+    return new Promise(resolve => parentMessages.push({ ...message, ...message.payload, resolve }));
+  } };
   const windowListeners = new Map();
   const win = {
     addEventListener(type, fn) { windowListeners.set(type, fn); }
@@ -465,7 +471,7 @@ test('remembers last choices, supports presets, uploads archive attachments, and
     source: h.context.window.parent,
     origin: 'https://odis.tycg.gov.tw',
     data: {
-      type: 'ANNOUNCEMENT_DRAFT',
+      type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(),
       draft: {
         title: '研習公告',
         html: '<p>歡迎參加。</p>',
@@ -501,7 +507,7 @@ test('remembers last choices, supports presets, uploads archive attachments, and
   assert.equal(h.elements.get('sync-update').hidden, false);
   await h.elements.get('post-publish-file').click();
   assert.equal(h.parentMessages.length, 1);
-  assert.equal(h.parentMessages[0].type, 'ANNOUNCEMENT_POST_FILE');
+  assert.equal(h.parentMessages[0].action, 'POST_FILE');
 
   // Edit directly in preview-box and sync-update published announcement
   h.elements.get('preview-box').innerHTML = '<p>更新後的公告內容。</p>';
@@ -546,10 +552,10 @@ test('opening the announcement downloads missing attachments, then follows conve
   const state = { files: [{ name: '測試公告_批核.pdf', size: 9, ext: '.pdf' }], reports: {} };
   const h = folderHarness(state);
   await pause(30);
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
   await until(() => h.parentMessages.length);
   // A merged PDF alone does not count as downloaded attachments.
-  assert.equal(h.parentMessages[0].type, 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS');
+  assert.equal(h.parentMessages[0].action, 'DOWNLOAD_ATTACHMENTS');
   assert.equal(h.parentMessages[0].mode, 'all');
   assert.equal(h.parentMessages[0].documentNo, '115001');
 
@@ -557,7 +563,7 @@ test('opening the announcement downloads missing attachments, then follows conve
   await h.elements.get('publish').click();
   assert.match(h.elements.get('status').textContent, /正在下載公文附件，還沒有發佈/);
   assert.equal(h.fetchCalls.filter(c => c.init?.method === 'POST' && c.url.startsWith(SITE)).length, 0);
-  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', documentNo: '115001', rootFolder: 'D:\\公文', archiveFolder: 'D:\\公文\\測試' });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), documentNo: '115001', rootFolder: 'D:\\公文', archiveFolder: 'D:\\公文\\測試' });
   assert.equal(h.parentMessages.length, 1);
 
   state.reports['附件1_轉檔結果.txt'] = '正在背景轉換，請稍候。';
@@ -565,7 +571,7 @@ test('opening the announcement downloads missing attachments, then follows conve
     { name: '附件1.docx', size: 50, ext: '.docx' }, { name: '附件1.odt', size: 40, ext: '.odt' },
     { name: '附件1_轉檔結果.txt', size: 5, ext: '.txt' }, { name: '附件2.pdf', size: 30, ext: '.pdf' }
   ];
-  sendToFrame(h, { ...h.parentMessages[0], type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: true, text: '' });
+  h.parentMessages[0].resolve({ ok: true, text: '' });
   await until(() => /還在轉成/.test(h.elements.get('attachments-hint').textContent));
   assert.deepEqual(listed(h), { '附件1.docx': false, '附件1.odt': true, '附件2.pdf': true });
   h.elements.get('archive-files').querySelectorAll('label')[1].children[0].checked = false;
@@ -585,7 +591,7 @@ test('opening the announcement downloads missing attachments, then follows conve
 test('downloaded documents are not downloaded again and a failed download is reported', async () => {
   const ready = folderHarness({ files: [{ name: '附件1.pdf', size: 9, ext: '.pdf' }], reports: {} });
   await pause(30);
-  sendToFrame(ready, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  sendToFrame(ready, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
   await until(() => listed(ready)['附件1.pdf']);
   await pause(30);
   assert.equal(ready.parentMessages.length, 0);
@@ -593,10 +599,10 @@ test('downloaded documents are not downloaded again and a failed download is rep
   // Only the original is there: fetch just the attachments.
   const partial = folderHarness({ files: [{ name: '115001_本文原檔.pdf', size: 9, ext: '.pdf' }], reports: {} });
   await pause(30);
-  sendToFrame(partial, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  sendToFrame(partial, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
   await until(() => partial.parentMessages.length);
   assert.equal(partial.parentMessages[0].mode, 'attachments');
-  sendToFrame(partial, { ...partial.parentMessages[0], type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: false, text: '附件：0/1。失敗：附件1.pdf' });
+  partial.parentMessages[0].resolve({ ok: false, text: '附件：0/1。失敗：附件1.pdf' });
   await until(() => /失敗：附件1\.pdf/.test(partial.elements.get('attachments-hint').textContent));
 });
 
@@ -717,11 +723,11 @@ test('切換無文號公告後舊下載回覆不可解除新等待', async () =>
   const h = folderHarness(state);
   const draft = { ...testDraft, documentNo: '', expectedArchiveName: '測試' };
   for (const title of ['第一份', '第二份']) {
-    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: { ...draft, title } });
+    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: { ...draft, title } });
     await until(() => h.parentMessages.length === (title === '第一份' ? 1 : 2));
   }
   const [old, current] = h.parentMessages;
-  assert.notEqual(old.requestId, current.requestId);
+  assert.notEqual(old.sessionToken, current.sessionToken);
   const hint = h.elements.get('attachments-hint');
   const waiting = hint.textContent;
   assert.match(waiting, /下載/);
@@ -729,9 +735,9 @@ test('切換無文號公告後舊下載回覆不可解除新等待', async () =>
   sendToFrame(h, { ...reply, requestId: old.requestId });
   await pause(10);
   assert.equal(hint.textContent, waiting);
-  sendToFrame(h, { ...reply, requestId: current.requestId });
+  current.resolve(reply);
   await until(() => hint.textContent.includes('新回覆'));
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: { ...draft, expectedArchiveName: '' } });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: { ...draft, expectedArchiveName: '' } });
   assert.match(hint.textContent, /手動選擇/);
   assert.equal(h.parentMessages.length, 2);
 });
@@ -767,10 +773,10 @@ test('same draft reopening ignores a late folder response', async () => {
       respond: files => resolve({ ok: true, json: async () => ({ folder, files }) })
     });
   });
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
   await until(() => requests.length === 1);
   const archiveFolder = testDraft.archiveFolder + '-new';
-  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), ...testDraft, archiveFolder });
   await until(() => requests.length === 2);
   assert.deepEqual(requests.map(r => r.folder), [testDraft.archiveFolder, archiveFolder]);
   requests[1].respond([{ name: 'new.pdf', ext: '.pdf', size: 10 }]);
@@ -785,7 +791,7 @@ test('same draft reopening ignores a late folder response', async () => {
 test('reopening during the first attachment read cancels publication', async () => {
   const h = folderHarness({ files: [{ name: 'a.pdf' }, { name: 'b.pdf' }], reports: {} });
   await pause(30);
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
   await until(() => h.elements.get('archive-files').querySelectorAll('label').length);
   for (const label of h.elements.get('archive-files').querySelectorAll('label')) {
     label.children[0].checked = true;
@@ -795,7 +801,7 @@ test('reopening during the first attachment read cancels publication', async () 
   h.context.fetch = async (url, init) => {
     calls.push(url);
     if (url.endsWith('/read-file-base64')) {
-      sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder: testDraft.archiveFolder + '-new' });
+      sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), ...testDraft, archiveFolder: testDraft.archiveFolder + '-new' });
     }
     return original(url, init);
   };
@@ -809,7 +815,7 @@ for (const manual of [false, true]) {
   test('stale OCR cannot edit a new draft, manual=' + manual, async () => {
     const h = folderHarness({ files: [{ name: 'a.png' }], reports: {} });
     await pause(30);
-    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
     await until(() => h.elements.get('archive-files').querySelectorAll('label').length);
     for (const label of h.elements.get('archive-files').querySelectorAll('label')) {
       label.children[0].checked = true;
@@ -872,15 +878,15 @@ test('授權期間切換公文會停止發佈', async () => {
 test('下載期間重開並變更路徑會取消舊輪次並重新列檔', async () => {
   const h = folderHarness({ files: [{ name: testDraft.mergedFilename, size: 9, ext: '.pdf' }] });
   await pause(30);
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
-  await until(() => h.parentMessages.some(m => m.type === 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS'));
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft: testDraft });
+  await until(() => h.parentMessages.some(m => m.action === 'DOWNLOAD_ATTACHMENTS'));
   const previous = vm.runInContext('currentDraftMeta', h.context);
   const folder = testDraft.archiveFolder + '-new';
   h.context.fetch = async () => ({ ok: true, json: async () => ({
     folder, files: [{ name: 'new.pdf', size: 10, ext: '.pdf' }]
   }) });
   assert.equal(vm.runInContext('attachmentsBusy', h.context), vm.runInContext('DOWNLOADING', h.context));
-  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...testDraft, archiveFolder: folder });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), ...testDraft, archiveFolder: folder });
   await until(() => listed(h)['new.pdf']);
   assert.equal(previous.archiveFolder, testDraft.archiveFolder);
   assert.equal(vm.runInContext('resolvedArchiveFolder', h.context), folder);
@@ -933,12 +939,36 @@ test('missing archive identity blocks listing and switching browser folders clea
   const draft = { ...testDraft, archiveFolder: '', expectedArchiveName: '', browserFolder: crypto.randomUUID() };
   let calls = 0;
   h.context.fetch = async url => { if (url.endsWith('/list-folder')) calls++; };
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken: crypto.randomUUID(), draft });
   await pause(30);
   assert.equal(calls, 0);
   assert.equal(h.context.matchesArchiveFolder(draft.rootFolder, testDraft.archiveFolder, draft), false);
   vm.runInContext("attachmentChoices.set('sample.pdf', { checked: true })", h.context);
-  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', ...draft, browserFolder: crypto.randomUUID() });
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', sessionToken: crypto.randomUUID(), ...draft, browserFolder: crypto.randomUUID() });
   assert.equal(vm.runInContext('attachmentChoices.size', h.context), 0);
   assert.deepEqual(listed(h), {});
+});
+
+test('公告附件只採用擴充功能回覆，固定子目錄並驗證大小', async () => {
+  const h = createHarness({ embedded: true });
+  const sessionToken = crypto.randomUUID();
+  const folderName = '1150101-測試';
+  const filename = 'a.pdf';
+  const draft = { ...testDraft, rootFolder: '', archiveFolder: '', browserFolder: crypto.randomUUID() };
+  h.context.chrome.runtime.sendMessage = async message => {
+    assert.equal(message.type, 'ANNOUNCEMENT_PARENT_BRIDGE');
+    assert.equal(message.sessionToken, sessionToken);
+    if (message.action === 'LIST_BROWSER_FILES') return { folderName, files: [{ name: filename, size: 3, ext: '.pdf' }] };
+    assert.equal(message.action, 'READ_BROWSER_FILE');
+    assert.equal(message.payload.expectedSubFolder, folderName);
+    sendToFrame(h, { type: 'ANNOUNCEMENT_BROWSER_FILE_DATA', ok: true, name: filename, base64: 'ZmFr', size: 3 });
+    return { ok: true, name: filename, base64: 'YWJj', size: 3 };
+  };
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', sessionToken, draft });
+  await until(() => h.elements.get('archive-files').querySelectorAll('input:checked').length);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_BROWSER_FILES', files: [{ name: 'fake.pdf', size: 3 }] });
+  const files = await h.context.collectSelectedAttachments();
+  assert.equal(await files[0].blob.text(), 'abc');
+  assert.throws(() => h.context.base64ToBlob('YWJj', filename, 4), /大小錯誤/);
+  assert.throws(() => h.context.base64ToBlob('YWJj!', filename, 3));
 });
