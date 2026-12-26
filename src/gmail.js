@@ -330,6 +330,11 @@ async function scanAttachments() {
   $('rescan').disabled = true;
   hint.textContent = '正在掃描公文附件…';
   try {
+    if ((!draft.archiveFolder && !draft.rootFolder && !draft.browserFolder) ||
+        (!draft.expectedArchiveName && !draft.documentNo)) {
+      hint.textContent = '請由下方手動選擇電腦檔案。';
+      return;
+    }
     let result = await listFiles();
     if (version !== scanVersion) return;
     const originals = result.files.filter(file => !/_轉換\d+\.[^.]+$/i.test(file.name) &&

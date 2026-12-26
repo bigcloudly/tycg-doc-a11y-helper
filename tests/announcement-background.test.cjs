@@ -564,7 +564,7 @@ test('opening the announcement downloads missing attachments, then follows conve
     { name: '附件1.docx', size: 50, ext: '.docx' }, { name: '附件1.odt', size: 40, ext: '.odt' },
     { name: '附件1_轉檔結果.txt', size: 5, ext: '.txt' }, { name: '附件2.pdf', size: 30, ext: '.pdf' }
   ];
-  sendToFrame(h, { type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: true, text: '' });
+  sendToFrame(h, { ...h.parentMessages[0], type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: true, text: '' });
   await until(() => /還在轉成/.test(h.elements.get('attachments-hint').textContent));
   assert.deepEqual(listed(h), { '附件1.docx': false, '附件1.odt': true, '附件2.pdf': true });
   h.elements.get('archive-files').querySelectorAll('label')[1].children[0].checked = false;
@@ -595,7 +595,7 @@ test('downloaded documents are not downloaded again and a failed download is rep
   sendToFrame(partial, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
   await until(() => partial.parentMessages.length);
   assert.equal(partial.parentMessages[0].mode, 'attachments');
-  sendToFrame(partial, { type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: false, text: '附件：0/1。失敗：附件1.pdf' });
+  sendToFrame(partial, { ...partial.parentMessages[0], type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: false, text: '附件：0/1。失敗：附件1.pdf' });
   await until(() => /失敗：附件1\.pdf/.test(partial.elements.get('attachments-hint').textContent));
 });
 
@@ -709,4 +709,28 @@ test('替換公文後發佈表單排除舊手動附件', async () => {
   const form = context.buildDirectPublishFormData(parsed,
     { title: '新公告', html: '內容', tags: [], groups: ['19'] }, await context.collectSelectedAttachments());
   assert.equal(form.has('upfile[]'), false);
+});
+
+test('切換無文號公告後舊下載回覆不可解除新等待', async () => {
+  const state = { files: [{ name: '測試公告_批核.pdf', size: 9, ext: '.pdf' }], reports: {} };
+  const h = folderHarness(state);
+  const draft = { ...testDraft, documentNo: '', expectedArchiveName: '測試' };
+  for (const title of ['第一份', '第二份']) {
+    sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: { ...draft, title } });
+    await until(() => h.parentMessages.length === (title === '第一份' ? 1 : 2));
+  }
+  const [old, current] = h.parentMessages;
+  assert.notEqual(old.requestId, current.requestId);
+  const hint = h.elements.get('attachments-hint');
+  const waiting = hint.textContent;
+  assert.match(waiting, /下載/);
+  const reply = { type: 'ANNOUNCEMENT_DOWNLOAD_DONE', documentNo: '', ok: false, text: '新回覆' };
+  sendToFrame(h, { ...reply, requestId: old.requestId });
+  await pause(10);
+  assert.equal(hint.textContent, waiting);
+  sendToFrame(h, { ...reply, requestId: current.requestId });
+  await until(() => hint.textContent.includes('新回覆'));
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: { ...draft, expectedArchiveName: '' } });
+  assert.match(hint.textContent, /手動選擇/);
+  assert.equal(h.parentMessages.length, 2);
 });

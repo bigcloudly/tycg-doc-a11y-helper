@@ -689,6 +689,10 @@ function documentIdentityHash(data) {
   return ((high >>> 0) * 0x100000 + (low & 0xfffff)).toString(36).padStart(10, "0");
 }
 
+function hasVerifiableDocumentIdentity(data) {
+  return Boolean(String(data?.documentNo || '').trim() || String(data?.text || '').replace(/\s+/g, '').trim());
+}
+
 function buildArchiveFolderName(data, date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit"
@@ -699,8 +703,8 @@ function buildArchiveFolderName(data, date = new Date()) {
   const safeSubject = subject.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "");
   // Keep room for attachment names within common Windows path limits.
   let suffix = "";
-  if (data.documentNo) suffix = `_${data.documentNo}`;
-  else if (data.subject || data.text) suffix = `_${documentIdentityHash(data)}`;
+  if (String(data.documentNo || "").trim()) suffix = `_${data.documentNo}`;
+  else if (hasVerifiableDocumentIdentity(data)) suffix = `_${documentIdentityHash(data)}`;
   const title = safeSubject.slice(0, 80 - suffix.length).replace(/[. ]+$/g, "") + suffix;
   return `${day}-${title || "公文"}`;
 }
@@ -711,7 +715,7 @@ function archiveFolderTail(folderName) {
 }
 
 async function findBrowserArchiveFolder(data) {
-  if (!data.documentNo && !String(data.text || "").trim()) return null;
+  if (!hasVerifiableDocumentIdentity(data)) return null;
   if (typeof selectedDirectoryHandle?.entries !== "function") return null;
   const tail = archiveFolderTail(buildArchiveFolderName(data));
   let newest = null, newestName = "";
@@ -876,8 +880,9 @@ function showAnnouncementHtml(fragment, sourceData = collectDocumentData()) {
 }
 
 function buildAnnouncementDraft(data, html) {
-  const rootFolder = (selectedNativeFolder || document.getElementById('tycg-a11y-path')?.value || '').trim().replace(/[\\\/]+$/, '');
-  const expectedArchiveName = buildArchiveFolderName(data);
+  const identified = hasVerifiableDocumentIdentity(data);
+  const rootFolder = (identified ? selectedNativeFolder || document.getElementById('tycg-a11y-path')?.value || '' : '').trim().replace(/[\\\/]+$/, '');
+  const expectedArchiveName = identified ? buildArchiveFolderName(data) : '';
   const archiveFolder = rootFolder ? `${rootFolder}\\${expectedArchiveName}` : '';
   return {
     title: data.subject || '',
@@ -888,7 +893,7 @@ function buildAnnouncementDraft(data, html) {
     hasAttachments: data.attachmentNames.length > 0,
     attachmentCount: data.attachmentNames.length,
     expectedArchiveName,
-    browserFolder: Boolean(selectedDirectoryHandle),
+    browserFolder: identified && Boolean(selectedDirectoryHandle),
     rootFolder,
     archiveFolder
   };
@@ -903,6 +908,11 @@ const gmailSessions = new WeakMap();
 const browserSources = new WeakMap();
 
 function showIntegratedGmail(draft, replaceExisting = false) {
+  if (!hasVerifiableDocumentIdentity({ documentNo: draft.documentNo, text: draft.sourceText })) {
+    return showIntegratedPreview('gmail', {
+      ...draft, rootFolder: '', archiveFolder: '', expectedArchiveName: '', browserFolder: ''
+    }, replaceExisting);
+  }
   const rootFolder = selectedNativeFolder.replace(/[\\/]+$/, '');
   const archiveFolder = rootFolder ? draft.archiveFolder : '';
   if (selectedDirectoryHandle && !browserSources.has(selectedDirectoryHandle)) {
@@ -992,7 +1002,7 @@ async function showIntegratedPreview(kind, draft, replaceExisting) {
 }
 
 async function browserArchiveFiles(data, filename) {
-  if (!data.documentNo && !String(data.text || "").trim()) {
+  if (!hasVerifiableDocumentIdentity(data)) {
     if (filename !== undefined) throw new Error("缺少公文識別資料，請手動選擇附件。");
     return { files: [] };
   }
@@ -1048,6 +1058,14 @@ function bindPreviewBridge(dialog, frame, prefix, origin) {
     const reading = type === prefix + '_READ_BROWSER_FILE';
     const listing = type === prefix + '_LIST_BROWSER_FILES';
     if (!listing && !reading && type !== prefix + '_DOWNLOAD_ATTACHMENTS') return;
+
+    const data = collectDocumentData();
+    if (!hasVerifiableDocumentIdentity(data)) {
+      const message = '缺少公文文號或有效內文，請手動選擇附件。';
+      if (listing) return reply('_BROWSER_FILES', { files: [] });
+      if (reading) return reply('_BROWSER_FILE_DATA', { ok: false, error: message });
+      return reply('_DOWNLOAD_DONE', { ok: false, text: message });
+    }
 
     if (reading || listing) {
       const suffix = reading ? '_BROWSER_FILE_DATA' : '_BROWSER_FILES';

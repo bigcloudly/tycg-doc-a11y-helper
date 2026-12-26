@@ -44,6 +44,7 @@ test('無文號公文附件隔離與缺少識別時拒絕讀取', async () => {
   context.root.entries = context.root.getDirectoryHandle = () => assert.fail('不得查找資料夾');
   for (const text of [undefined, '  ']) {
     const data = { subject: first.subject, text };
+    assert.equal(context.buildArchiveFolderName(data, new Date('2026-01-01T00:00:00Z')), '1150101-研習通知');
     assert.equal(await context.findBrowserArchiveFolder(data), null);
     assert.equal((await context.browserArchiveFiles(data)).files.length, 0);
     await assert.rejects(context.browserArchiveFiles(data, 'old.pdf'), /手動選擇/);
@@ -230,7 +231,8 @@ test('Monica HTML with no document number allows filing and browser files until 
     browserArchiveFiles: async (_, filename) => filename ? { ok: true } : { files: data.attachmentNames }
   });
   const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
-  vm.runInContext(script.slice(script.indexOf('function buildAnnouncementDraft'), script.indexOf('const previewDrafts =')) +
+  vm.runInContext(script.slice(script.indexOf('function hasVerifiableDocumentIdentity'), script.indexOf('function buildArchiveFolderName')) +
+    script.slice(script.indexOf('function buildAnnouncementDraft'), script.indexOf('const previewDrafts =')) +
     script.slice(script.indexOf('function bindPreviewBridge'), script.indexOf('async function openMonicaChat')), context);
   const draft = context.buildAnnouncementDraft(data, '<strong>edited</strong>');
   assert.equal(draft.sourceText, data.text);
@@ -276,7 +278,8 @@ test('公告拒絕錯誤來源及跨公文操作，Gmail 等待下載完成後�
     browserArchiveFiles: async () => ({ files: [] })
   });
   const script = readFileSync(require.resolve('../src/content.js'), 'utf8');
-  vm.runInContext(script.slice(script.indexOf('function bindPreviewBridge'), script.indexOf('async function openMonicaChat')), context);
+  vm.runInContext(script.slice(script.indexOf('function hasVerifiableDocumentIdentity'), script.indexOf('function buildArchiveFolderName')) +
+    script.slice(script.indexOf('function bindPreviewBridge'), script.indexOf('async function openMonicaChat')), context);
   for (const prefix of ['ANNOUNCEMENT', 'GMAIL']) {
     context.bindPreviewBridge(dialog, { contentWindow: source }, prefix, origin + '/');
   }
@@ -630,5 +633,48 @@ test('草稿清理鬧鐘僅在不存在時建立', () => {
     };
     vm.runInNewContext(setup, { chrome });
     assert.deepEqual(created, exists ? [] : [['cleanGmailDrafts', 30]]);
+  }
+});
+
+test('僅有主旨時停用預覽自動附件並提示手動選檔', async () => {
+  const data = { subject: '??', documentNo: '', text: '', attachmentNames: ['a.pdf'] };
+  const replies = [];
+  const source = { postMessage: message => replies.push(message) };
+  const blocked = () => assert.fail('禁止自動存取附件');
+  const context = vm.createContext({
+    window: { top: 1, self: 2, addEventListener: (_, fn) => context.receive = fn },
+    document: { body: { innerText: '' } },
+    location: { href: 'https://edms.tycg.gov.tw/document' },
+    hint: {}, scanVersion: 0, composing: false, $: () => ({}),
+    helperRequest: blocked, requestParent: blocked, collectDocumentData: () => data,
+    runArchiveAction: blocked, browserArchiveFiles: blocked
+  });
+  vm.runInContext(readFileSync(require.resolve('../src/content.js'), 'utf8'), context);
+  vm.runInContext("selectedNativeFolder = 'root'; selectedDirectoryHandle = {}", context);
+  context.showIntegratedPreview = (_, draft) => draft;
+  const gmail = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  vm.runInContext(gmail.slice(gmail.indexOf('async function listFiles'), gmail.indexOf('async function openGmail')), context);
+  const origin = context.location.href.split('/document')[0];
+  context.bindPreviewBridge({}, { contentWindow: source }, 'GMAIL', origin);
+  for (const text of ['', '  \n\t']) {
+    data.text = text;
+    const draft = context.buildAnnouncementDraft(data, '');
+    assert.equal(draft.browserFolder, false);
+    context.draft = context.showIntegratedGmail(draft);
+    for (const key of ['rootFolder', 'archiveFolder', 'expectedArchiveName', 'browserFolder']) {
+      assert.equal(context.draft[key], '');
+    }
+    await context.scanAttachments();
+    assert.match(context.hint.textContent, /手動選擇/);
+    for (const type of ['LIST_BROWSER_FILES', 'READ_BROWSER_FILE', 'DOWNLOAD_ATTACHMENTS']) {
+      await context.receive({ origin, source, data: { type: 'GMAIL_' + type, documentNo: '' } });
+    }
+    assert.equal(replies.shift().files.length, 0);
+    assert.match(replies.shift().error, /手動選擇/);
+    assert.match(replies.shift().text, /手動選擇/);
+  }
+  for (const identity of [{ text: '??' }, { documentNo: '115001' }]) {
+    const draft = context.buildAnnouncementDraft({ ...data, ...identity }, '');
+    assert.ok(draft.archiveFolder && draft.browserFolder);
   }
 });

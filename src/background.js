@@ -106,7 +106,8 @@ async function registerGmailDraft(message, sender) {
       draft.hasAttachments !== (draft.attachmentCount > 0)) {
     throw new Error('Gmail 草稿格式錯誤。');
   }
-  GmailHelper.checkFilename(draft.expectedArchiveName);
+  if (draft.expectedArchiveName !== '') GmailHelper.checkFilename(draft.expectedArchiveName);
+  else if (draft.rootFolder || draft.archiveFolder) throw new Error('缺少公文資料夾名稱。');
   GmailHelper.checkFilename(draft.mergedFilename);
   if (draft.rootFolder || draft.archiveFolder) {
     const { archiveRootFolder } = await chrome.storage.local.get({ archiveRootFolder: '' });

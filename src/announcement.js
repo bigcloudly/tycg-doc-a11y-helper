@@ -16,6 +16,7 @@ const parentFileWaiters = new Map();
 const ATTACHMENT_POLL_MS = 3000;
 const DOWNLOADING = '正在下載公文附件';
 let downloadFinished = null;
+let pendingDownloadRequest = null;
 let parentRequestSeq = 1;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 function requestParentBrowserFiles(type, payload = {}) {
@@ -43,6 +44,8 @@ function applyDraft(draft) {
   lastPublished = null;
   attachmentRun++;
   attachmentsBusy = '';
+  pendingDownloadRequest = null;
+  downloadFinished?.({ ok: false, cancelled: true });
   downloadFinished = null;
   resolvedArchiveFolder = '';
   attachmentChoices.clear();
@@ -54,15 +57,15 @@ function applyDraft(draft) {
   $('body').value = String(draft?.html || '');
   $('format').value = 'html';
   currentDraftMeta = {
+    expectedArchiveName: String(draft?.expectedArchiveName || ''),
+    browserFolder: Boolean(draft?.browserFolder),
     archiveFolder: String(draft?.archiveFolder || ''),
     rootFolder: String(draft?.rootFolder || ''),
     documentNo: String(draft?.documentNo || ''),
     mergedFilename: String(draft?.mergedFilename || ''),
     hasAttachments: Boolean(draft?.hasAttachments)
   };
-  if (currentDraftMeta.archiveFolder || (currentDraftMeta.rootFolder && currentDraftMeta.documentNo)) {
-    prepareAttachments().catch(() => {});
-  }
+  prepareAttachments().catch(() => {});
   autoFixBareUrls();
   updatePreviewSafe();
   updateSummary();
@@ -78,13 +81,15 @@ window.addEventListener('message', event => {
   if (event.data?.type === 'ANNOUNCEMENT_REOPENED') {
     // Attachments may have been downloaded since this window was last shown.
     if (event.data.documentNo !== currentDraftMeta.documentNo) return;
+    currentDraftMeta.browserFolder = Boolean(event.data.browserFolder);
     currentDraftMeta.rootFolder = String(event.data.rootFolder || '');
     currentDraftMeta.archiveFolder = String(event.data.archiveFolder || '');
     if (!attachmentsBusy) prepareAttachments().catch(() => {});
     return;
   }
   if (event.data?.type === 'ANNOUNCEMENT_DOWNLOAD_DONE') {
-    if (event.data.documentNo === undefined || event.data.documentNo === currentDraftMeta.documentNo) {
+    if (pendingDownloadRequest && event.data.requestId === pendingDownloadRequest.requestId &&
+        event.data.documentNo === currentDraftMeta.documentNo) {
       downloadFinished?.(event.data);
     }
     return;
@@ -719,6 +724,11 @@ async function prepareAttachments() {
   if (attachmentsBusy === DOWNLOADING) return;
   const run = ++attachmentRun;
   attachmentsBusy = '';
+  const { archiveFolder, rootFolder, browserFolder, expectedArchiveName, documentNo } = currentDraftMeta;
+  if ((!archiveFolder && !rootFolder && !browserFolder) || (!expectedArchiveName && !documentNo)) {
+    setAttachmentsHint('請由下方手動選擇電腦檔案。');
+    return;
+  }
   const { files } = await loadArchiveAttachments();
   if (run !== attachmentRun) return;
   const own = files.filter(f => f.name !== currentDraftMeta.mergedFilename && !/_(?:批核|公假)\.pdf$/i.test(f.name));
@@ -729,11 +739,14 @@ async function prepareAttachments() {
     attachmentsBusy = DOWNLOADING;
     setAttachmentsHint(`${DOWNLOADING}，完成後會自動列在這裡。您可以先核對標題與內容。`);
     const result = await new Promise(resolve => {
+      const requestId = 'dl-' + parentRequestSeq++;
+      pendingDownloadRequest = { requestId, run };
       downloadFinished = resolve;
-      window.parent.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS', documentNo: currentDraftMeta.documentNo,
+      window.parent.postMessage({ type: 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS', requestId, documentNo: currentDraftMeta.documentNo,
         mode: hasOriginal ? 'attachments' : 'all' }, '*');
     });
     if (run !== attachmentRun) return;
+    pendingDownloadRequest = null;
     downloadFinished = null;
     attachmentsBusy = '';
     if (!result?.ok) failure = result?.text || '附件下載沒有完成。';
