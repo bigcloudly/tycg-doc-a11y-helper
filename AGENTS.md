@@ -34,7 +34,7 @@
 ### 7 步驟交替接力流程
 1. **開工（Antigravity）**：需求對齊、從 `main` 開立新功能分支、前期搜尋與整理最小上下文，並於 `HANDOFF.md` 明列目標檔案、函式與驗收條件。
 2. **主要開發（Codex）**：依指定檔案路徑、函式與驗收條件進行局部實作或重構（不掃描全專案、不改無關檔案）。
-3. **測試與本機 Commit（Antigravity）**：依第 5 節對應變更類型執行檢查（JS／Python 測試與語法檢查，或文件／格式檢查）；通過後先更新 `HANDOFF.md`，再依「精準 `git add`」將變更納入同次本機 Commit，失敗則僅將關鍵錯誤堆疊與行號摘要回寫交給 Codex 修復。修復後須回到第 3 步重測。
+3. **測試與本機 Commit（Antigravity）**：更新 `HANDOFF.md` 並精準 `git add` 後，依第 5 節對應變更類型執行該次暫存內容之檢查（JS／Python 測試與語法檢查、資源／設定檢查，以及 `HANDOFF.md` 交接格式、UTF-8 無 BOM 與 `git diff --cached --check`）；全數通過才完成本機 Commit，失敗則僅將關鍵錯誤堆疊與行號摘要回寫交給 Codex 修復。修復後須回到第 3 步重測。
 4. **把關（Codex，須開全新獨立 Session 且唯讀不改碼）**：僅讀取 Antigravity 傳入之精簡 `git diff main...HEAD`（排除鎖定檔與大型第三方／建置產物）與測試通過摘要進行輕量審查；僅輸出潛在 Bug、風險點與具體修正建議（無問題僅回覆 `LGTM`）。收到 `LGTM` 時跳過第 5～6 步，直接進入第 7 步。
 5. **檢視結果（Antigravity）**：彙整審查發現，於 `HANDOFF.md` 列出明確「待修正清單」。
 6. **修正（Codex）**：嚴格依待修正清單局部修復，不重寫整檔。修正完成後須回到第 3 步重測並完成 Commit，再進入第 4 步重新複審。
@@ -105,10 +105,10 @@
 ## 5. 分級測試與驗收門檻
 
 - **日常開發（Commit 前門檻）**：
-  - 涉及程式碼時，每次本機 Commit 前，必須執行受影響模組對應的 JS 語法檢查（`node --check`）或 Node / Python 單元測試並全數通過。
-  - 純文件／設定檔變更（如 `.md`、`.codexignore`）須於精準 `git add` 後執行 `git diff --cached --check` 並檢查 UTF-8 無 BOM。修改忽略規則時須驗證匹配結果，修改交接檔時須檢查交接格式。
+  - 涉及程式碼或擴充功能資源（如 `manifest.json`、HTML/CSS、圖示等）時，每次本機 Commit 前，必須執行受影響模組對應的 JS 語法檢查（`node --check`）、Node／Python 單元測試或資源路徑／JSON 檢查，並通過 `git diff --cached --check` 及 UTF-8 無 BOM（文字檔）檢查。
+  - 純文件／設定檔變更（如 `.md`、`.codexignore`）須於精準 `git add` 後執行 `git diff --cached --check` 並檢查 UTF-8 無 BOM；修改忽略規則時須驗證匹配結果，修改交接檔時須檢查交接格式。
 - **合併進 `main` 前（發布前門檻）**：
-  - 涉及程式碼時，須執行完整 JS 語法檢查與 Node / Python 單元測試，並由 Antigravity 完成瀏覽器實際載入與冒煙測試。
+  - 涉及程式碼或擴充功能資源時，須執行完整 JS 語法檢查與 Node / Python 單元測試，並由 Antigravity 完成瀏覽器實際載入與冒煙測試。
   - 純文件／設定檔變更（未更動程式碼與擴充功能資源）免執行瀏覽器冒煙測試，須完成上述文件／格式檢查。
   - 所有變更合併前皆須完成 Codex 唯讀 Code Review 並修復待修正清單，並於使用者確認後始得合併。
 
