@@ -458,7 +458,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
@@ -667,6 +667,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let poll;
     let clicks = 0;
     const listeners = new Map();
+    const pageKeys = new Map();
     const eventsTarget = {
       addEventListener: (name, fn) => listeners.set(name, fn),
       removeEventListener: name => listeners.delete(name)
@@ -687,6 +688,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       Object.assign(box, eventsTarget, { getClientRects: () => [1] });
       const pageQuery = page.querySelectorAll;
       Object.assign(page, eventsTarget, {
+        addEventListener: (name, fn, capture) => {
+          if (name === 'keydown') pageKeys.set(capture, fn);
+          else eventsTarget.addEventListener(name, fn);
+        },
+        removeEventListener: (name, fn, capture) => {
+          if (name === 'keydown') {
+            assert.equal(pageKeys.get(capture), fn);
+            pageKeys.delete(capture);
+          } else eventsTarget.removeEventListener(name);
+        },
         querySelectorAll: selector => selector.startsWith('[role="alert"]') && notice &&
           (scenario !== 'manual-dialog' || selector.includes('[role="dialog"]')) ?
           [{ innerText: notice, querySelectorAll: () => undoVisible ? [undo] : [], getClientRects: () => [1], getAttribute: () => scenario === 'manual-dialog' ? 'dialog' : 'alert', querySelector: () => scenario === 'manual-dialog' ? subject : null }] : pageQuery(selector)
@@ -735,10 +746,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
               ticks += 21;
               poll();
             } else {
-              keydown({ key: 'Escape' });
+              pageKeys.get(true)({ key: 'Escape' });
             }
             assert.equal(listeners.size, 0);
           } else if (scenario !== 'manual-close') listeners.get('click')({ target: button });
+          if (scenario === 'manual-late-close') ticks += 30;
           if (scenario.endsWith('-click')) {
             const label = scenario === 'manual-close-click' ? '儲存並關閉' : '捨棄草稿';
             listeners.get('click')({ target: { closest: selector => selector.includes(label) ? {} : null } });
@@ -749,6 +761,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         } else {
           while (!poll) await new Promise(resolve => setImmediate(resolve));
           assert.equal(clicks, 1);
+          if (scenario === 'auto-escape') pageKeys.get(true)({ key: 'Escape' });
         }
         if (scenario === 'manual-other') {
           const query = page.querySelectorAll;
@@ -780,7 +793,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         }
         if (scenario === 'manual-undo') notice = 'Sending undone';
         for (let i = 0; i < 160; i++) poll();
-        if (scenario === 'auto-drive') await assert.rejects(action, /Drive/);
+        if (scenario === 'auto-escape') await assert.rejects(action);
+        else if (scenario === 'auto-drive') await assert.rejects(action, /Drive/);
         if (scenario === 'auto-send') assert.deepEqual(await action, { sent: true });
         await Promise.resolve();
         assert.equal(reports.length, ['auto-send', 'manual-send'].includes(scenario) ? 1 : 0, scenario);

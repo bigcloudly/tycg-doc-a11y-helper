@@ -489,6 +489,7 @@
         operation.cancel = undefined;
         box.removeEventListener('click', click, true);
         box.removeEventListener('keydown', keydown, true);
+        page.removeEventListener('keydown', onEscape, true);
         page.removeEventListener('click', undo, true);
         if (error) reject(error);
         else resolve({ sent: true });
@@ -510,8 +511,10 @@
         if (event.target.closest?.(closeSelector)) return operation.cancel();
         if (sendButton(box)?.contains(event.target)) start();
       }
+      function onEscape(event) {
+        if (event.key === 'Escape') operation.cancel();
+      }
       function keydown(event) {
-        if (event.key === 'Escape') return operation.cancel();
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) start();
       }
       function poll() {
@@ -520,13 +523,13 @@
         if (Date.now() >= deadline) return finish(new Error('無法確認 Gmail 已寄出，請檢查寄件備份。'));
         const closed = !box.isConnected;
         if (disconnected && !closed) return operation.cancel();
+        if (startedAt !== undefined && !disconnected && Date.now() - startedAt > 2000) return operation.cancel();
         disconnected = closed;
         hadOtherCompose ||= [...page.querySelectorAll(subjectSelector)].some(field => field !== subject);
         if (startedAt === undefined) {
           if (closed) operation.cancel();
           return;
         }
-        if (!closed && Date.now() - startedAt > 2000) return operation.cancel();
         if (hadOtherCompose) {
           if (!button) return operation.cancel();
           return finish(new Error('偵測到其他撰寫視窗，無法確認寄送結果，請於 Gmail 手動確認'));
@@ -554,6 +557,7 @@
         undoGoneAt ??= Date.now();
         if (Date.now() - undoGoneAt >= 1500) finish();
       }
+      page.addEventListener('keydown', onEscape, true);
       page.addEventListener('click', undo, true);
       const root = page.body || page.documentElement;
       if (typeof MutationObserver === 'function' && root) {
