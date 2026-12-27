@@ -4,7 +4,9 @@ import argparse
 import json
 import os
 import re
+import stat
 import tempfile
+import time
 import zipfile
 from pathlib import Path, PureWindowsPath
 
@@ -58,11 +60,30 @@ def _validate_resource(resource, names, allow_wildcard=False):
     raise ValueError(f"Invalid or missing resource: {resource}")
 
 
-def validate_manifest(root_dir):
+def _read_regular_file(root, path):
+    if not path.is_relative_to(root) or ".." in path.parts:
+        raise ValueError(f"Path outside extension: {path}")
+    for part in (*reversed(path.parents), path):
+        if part.is_relative_to(root):
+            _reject_link(part)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"Not a regular file: {path}")
+        stream = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        return stream.read()
+
+
+def validate_manifest(root_dir, files=None, *, manifest_data=None):
     root = Path(root_dir).resolve()
-    _reject_link(root / "manifest.json")
-    path = _inside(root, root / "manifest.json")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest_data is None:
+        manifest_data = _read_regular_file(root, root / "manifest.json")
+    manifest = json.loads(manifest_data.decode("utf-8"))
     if manifest.get("manifest_version") != 3:
         raise ValueError("Expected manifest_version 3")
     name = manifest.get("name")
@@ -75,7 +96,11 @@ def validate_manifest(root_dir):
             or any(int(part) > 65535 for part in version.split("."))):
         raise ValueError("Invalid version")
 
-    names = {name for _, name in collect_package_files(root)}
+    if files is None:
+        files = collect_package_files(root)
+    names = {name for _, name in files}
+    if "manifest.json" not in names:
+        raise ValueError("Missing manifest.json")
     for resource in _resources(manifest):
         _validate_resource(resource, names)
     for group in manifest.get("web_accessible_resources", []):
@@ -101,7 +126,7 @@ def collect_package_files(root_dir):
             for child in path.iterdir():
                 visit(child, ancestors | {target})
         elif target.is_file():
-            files.append((target, path.relative_to(root).as_posix()))
+            files.append((path, path.relative_to(root).as_posix()))
 
     for name in ("manifest.json", "LICENSE", "src", "icons"):
         path = root / name
@@ -118,18 +143,23 @@ def _output(root, version, output_path):
 
 
 def build_zip(root_dir, output_path=None):
+    return _build_zip(root_dir, output_path)[:3]
+
+
+def _build_zip(root_dir, output_path):
     root = Path(root_dir).resolve()
-    version = validate_manifest(root)["version"]
     files = collect_package_files(root)
+    manifest_data = _read_regular_file(root, root / "manifest.json")
+    version = validate_manifest(root, files, manifest_data=manifest_data)["version"]
     output = _output(root, version, output_path)
-    _reject_link(output.parent)
-    _reject_link(output)
+    for path in (*reversed(output.parents), output):
+        _reject_link(path)
+    resolved = output.resolve()
     if output_path is None:
-        for path in (output.parent, output):
-            resolved = path.resolve()
-            if resolved == root or not resolved.is_relative_to(root):
-                raise ValueError(f"Output outside extension: {path}")
-    if any(path == output.resolve() for path, _ in files):
+        release = root / "release"
+        if resolved == release or not resolved.is_relative_to(release):
+            raise ValueError(f"Output outside release: {output}")
+    if any(path == resolved for path, _ in files):
         raise ValueError("Output would overwrite a package file")
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = None
@@ -138,14 +168,18 @@ def build_zip(root_dir, output_path=None):
             dir=output.parent, prefix=".pack-", suffix=".tmp", delete=False
         ) as temporary:
             tmp_path = Path(temporary.name)
+            timestamp = time.localtime()[:6]
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
                 for path, arcname in files:
-                    archive.write(path, arcname)
+                    data = manifest_data if arcname == "manifest.json" else _read_regular_file(root, path)
+                    info = zipfile.ZipInfo(arcname, timestamp)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    archive.writestr(info, data)
         os.replace(tmp_path, output)
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
-    return output, len(files), output.stat().st_size
+    return output, len(files), output.stat().st_size, version
 
 
 def main(argv=None):
@@ -157,13 +191,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         root = args.root.resolve()
-        version = validate_manifest(root)["version"]
         if args.dry_run:
+            files = collect_package_files(root)
+            version = validate_manifest(root, files)["version"]
             output = _output(root, version, args.output)
-            count = len(collect_package_files(root))
+            count = len(files)
             size = "dry-run"
         else:
-            output, count, length = build_zip(root, args.output)
+            output, count, length, version = _build_zip(root, args.output)
             size = f"{length} bytes"
         print(f"v{version} | {count} files | {output} | {size}")
     except (OSError, ValueError, TypeError, RuntimeError) as error:

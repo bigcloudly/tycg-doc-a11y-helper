@@ -94,6 +94,16 @@ class PackExtensionTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_zip(self.root, output)
 
+    def test_output_ancestor_junction_rejection(self):
+        self.build()
+        ancestor = self.root.resolve() / "custom"
+        ancestor.mkdir()
+        output = ancestor / "nested" / "package.zip"
+        with patch.object(Path, "is_junction", lambda path: path == ancestor, create=True):
+            with self.assertRaisesRegex(ValueError, "junction"):
+                build_zip(self.root, output)
+        self.assertFalse(output.parent.exists())
+
     def test_symlink_rejection(self):
         output, _, _ = self.build()
         target = self.root / "src/main.js"

@@ -18,6 +18,5 @@ python "%~dp0pack_extension.py"
 
 :finish
 set "PACK_EXIT=%errorlevel%"
-if "%PACK_NO_PAUSE%"=="1" exit /b %PACK_EXIT%
 pause
 exit /b %PACK_EXIT%
