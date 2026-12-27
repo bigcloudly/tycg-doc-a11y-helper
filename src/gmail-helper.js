@@ -126,12 +126,15 @@ var GmailHelper = (() => {
   }
 
   function attachmentNames(files, titles) {
+    const truncate = (stem, limit) => stem.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
     const used = new Set(files.filter((file, index) => !titles[index]).map(file => file.name.toLowerCase()));
     const assigned = new Set();
     return files.map((file, index) => {
       const original = checkFilename(file.name);
-      const title = titles[index]?.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_')
-        .replace(/\.{2,}/g, '_').slice(0, 70).trim().replace(/[. ]+$/g, '');
+      const cleaned = titles[index]?.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_')
+        .replace(/\.{2,}/g, '_');
+      let title = truncate(cleaned || '', 70).trim().replace(/[. ]+$/g, '');
+      if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(title)) title = '_' + title;
       const ext = original.match(/\.[^.]+$/)?.[0] || '';
       const stem = title || original.slice(0, original.length - ext.length);
       let name = title ? stem + ext : original;
@@ -139,7 +142,7 @@ var GmailHelper = (() => {
         const suffix = '_' + number;
         const limit = 255 - ext.length - suffix.length;
         if (limit < 1) throw new Error('附件副檔名過長，無法加上序號。');
-        name = stem.slice(0, limit) + suffix + ext;
+        name = truncate(stem, limit) + suffix + ext;
       }
       assigned.add(name.toLowerCase());
       return checkFilename(name);

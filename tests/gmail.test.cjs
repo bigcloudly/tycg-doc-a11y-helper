@@ -466,7 +466,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
@@ -625,6 +625,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     const subjects = /^(auto|manual)-/.test(scenario) && scenario !== 'auto-initial-other' ? [] : [previous];
     const modern = ['撰寫', 'Compose', '寫信'].includes(scenario);
     if (scenario === 'new-tab') subjects.splice(0, 1, subject);
+    let waitingForButton = false;
     const composeControl = {
       closest: () => null, getClientRects: () => [1],
       textContent: scenario === '撰寫' ? scenario : '',
@@ -647,12 +648,19 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       title: scenario === 'from-only' ? '' : 'alice-bob@example.com - Gmail',
       createElement: template,
       querySelectorAll: selector => {
+        if (selector.includes('[gh="cm"]') && scenario === 'user-compose') {
+          waitingForButton = true;
+          return [];
+        }
         if (selector.includes('[gh="cm"]')) return [
           { ...decoy, getClientRects: () => [] }, { ...decoy, disabled: true },
           { ...decoy, textContent: 'Compose settings', getAttribute: () => null },
           ...(scenario === 'no-compose' ? [] : [composeControl])
         ];
-        if (selector.includes('subjectbox')) return subjects;
+        if (selector.includes('subjectbox')) {
+          if (waitingForButton && !subjects.includes(subject)) subjects.push(subject);
+          return subjects;
+        }
         if (selector.includes('alertdialog') && scenario === 'drive-name') {
           return [{ innerText: 'Google Drive link', querySelectorAll: () => [], querySelector: () => null }];
         }
@@ -826,6 +834,14 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         assert.equal(notifyMutation, undefined);
       }
       globalThis.setInterval.mock.restore();
+      clock.mock.restore();
+      continue;
+    }
+    if (scenario === 'user-compose') {
+      await assert.rejects(action, /偵測到其他 Gmail 撰寫視窗/);
+      assert.deepEqual(subjects, [previous, subject]);
+      assert.equal(subject.value, '');
+      assert.equal(attached.length, 0);
       clock.mock.restore();
       continue;
     }
@@ -1541,6 +1557,9 @@ test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒
     .map(name => ({ name, size: pdf.length }));
   const manual = new File([pdf], '手選.PDF');
   const captions = new Map(files.map(file => [file, { caption: {}, suffix: '' }]));
+  const internal = { name: '內部批核.pdf', size: pdf.length };
+  captions.set(internal, { caption: {}, suffix: '' });
+  const reads = [];
   const names = [];
   const elements = {
     'manual-files': { files: [manual] },
@@ -1550,17 +1569,30 @@ test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒
     GmailHelper: helper, maxAttachmentMb: 25, archive: { files, captions }, status: {},
     $: id => elements[id], document: { createElement: () => ({}) }, updateSummary() {},
     checked: () => files.map(file => file.name),
-    readArchiveFile: async file => ({ ...file, base64: file === files[2] ? 'YWJj' : pdf.toString('base64') })
+    readArchiveFile: async file => {
+      reads.push(file);
+      return { ...file, base64: file === files[2] ? 'YWJj' : pdf.toString('base64') };
+    }
   });
   vm.runInContext(source.slice(source.indexOf('const titleCache'), source.indexOf('async function sendComposeChunks')), context);
   await context.refreshAttachmentNames();
   assert.deepEqual([...captions.values()].map(item => item.caption.textContent),
-    ['研習_活動_簡章.pdf', '研習_活動_簡章_2.pdf', 'sample_ATTACH3.pdf']);
+    ['研習_活動_簡章.pdf', '研習_活動_簡章_2.pdf', 'sample_ATTACH3.pdf', internal.name]);
+  assert.deepEqual(reads, files);
   assert.deepEqual(names, ['研習_活動_簡章_3.PDF']);
   assert.equal(files[0].name, 'sample_ATTACH1.pdf');
   assert.equal(manual.name, '手選.PDF');
   assert.deepEqual(helper.attachmentNames(files.slice(0, 1), ['../研習\\活動:*?簡章']), ['__研習_活動___簡章.pdf']);
   assert.throws(() => helper.attachmentNames([{ name: '../bad.pdf' }], ['研習簡章']), /檔名不安全/);
+});
+
+test('附件名稱截斷保留完整 Unicode 碼點並避開 Windows 裝置名稱', () => {
+  const file = { name: 'sample.pdf' };
+  const prefix = '甲'.repeat(69);
+  assert.deepEqual(helper.attachmentNames([file, file], [prefix + '😀', 'CON.']),
+    [prefix + '.pdf', '_CON.pdf']);
+  const long = { name: '甲'.repeat(248) + '😀乙.pdf' };
+  assert.deepEqual(helper.attachmentNames([long, long], ['', '']), [long.name, '甲'.repeat(248) + '_2.pdf']);
 });
 
 test('超過 12 MiB 的瀏覽器附件分段讀取、傳送與還原', async () => {

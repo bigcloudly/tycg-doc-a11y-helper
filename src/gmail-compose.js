@@ -298,29 +298,34 @@
     const subjects = () => [...page.querySelectorAll(subjectSelector)];
     const previous = new Set(subjects());
     const candidateSubjects = () => subjects().filter(field =>
-      (newTab || !previous.has(field)) && visible(field));
+      (newTab === true || !previous.has(field)) && visible(field));
     const opened = () => {
       const candidates = candidateSubjects();
       if (candidates.length > 1) throw new Error('偵測到多個 Gmail 撰寫視窗。');
       return candidates[0];
     };
+    const openedBeforeClick = () => {
+      const field = opened();
+      if (field && newTab !== true) throw new Error('偵測到其他 Gmail 撰寫視窗，已中止帶入。');
+      return field;
+    };
     const start = Date.now();
     const ready = await waitFor(() => {
       checkActive();
       checkPage();
-      if (opened()) return true;
+      if (openedBeforeClick()) return true;
       // Give the compose URL time to open its own dialog before clicking.
       if (newTab && Date.now() - start < 2500) return false;
       return composeButton(page);
     }, '找不到 Gmail 撰寫按鈕，請確認已登入。', !newTab);
     if (!ready) {
       await ensureActive(checkPage);
-      if (!opened() && !composeButton(page)) return { retryNewTab: true };
+      if (!openedBeforeClick() && !composeButton(page)) return { retryNewTab: true };
       throw new Error('Gmail 撰寫視窗已變更，請重試。');
     }
     if (ready !== true) {
       await ensureActive(checkPage);
-      if (!opened()) {
+      if (!openedBeforeClick()) {
         if (composeButton(page) !== ready) throw new Error('Gmail 撰寫按鈕已變更，請重試。');
         ready.click();
       }

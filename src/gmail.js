@@ -414,9 +414,8 @@ async function refreshAttachmentNames() {
   const selected = checked('archive-files');
   const originals = [...(archive.captions?.keys() || [])];
   const files = [...originals.filter(file => selected.includes(file.name)), ...manual];
-  const others = originals.filter(file => !selected.includes(file.name));
   const titles = new Map();
-  for (const file of [...files, ...others]) {
+  for (const file of files) {
     if (version !== previewVersion) return;
     if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb) || !GmailHelper.canIdentifyTitle(file.name)) {
       titles.set(file, '');
@@ -436,7 +435,7 @@ async function refreshAttachmentNames() {
     const names = GmailHelper.attachmentNames(files, files.map(file => titles.get(file)));
     previewNames = new Map(files.map((file, index) => [file, names[index]]));
     for (const [file, { caption, suffix }] of archive.captions || []) {
-      const name = previewNames.get(file) || GmailHelper.attachmentNames([file], [titles.get(file)])[0];
+      const name = previewNames.get(file) || file.name;
       caption.textContent = name + suffix;
     }
     $('manual-names').replaceChildren(...manual.map(file => {
