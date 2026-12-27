@@ -415,11 +415,25 @@
   function expandObjectStream(dict, data, dictionaries, budget) {
     const count = Number(dict.match(/\/N\s+(\d+)\b/)?.[1]);
     const first = Number(dict.match(/\/First\s+(\d+)\b/)?.[1]);
-    if (!count || count > 10000 || count > budget.objects || !first || first >= data.length) return;
+    if (!count || count > 10000 || count > budget.objects || !first || first > Math.min(data.length, 65536) || first === data.length) return;
     // PDF offsets count bytes. Latin-1 keeps one code unit per byte even in binary strings.
     const raw = new TextDecoder('latin1').decode(data);
-    const header = raw.slice(0, first).trim().split(/\s+/);
-    if (header.length !== count * 2 || header.some(token => !/^\d{1,10}$/.test(token))) return;
+    const header = [];
+    let cursor = 0;
+    while (cursor < first) {
+      if (/\s/.test(raw[cursor])) {
+        cursor++;
+        continue;
+      }
+      if (header.length === count * 2) return;
+      const start = cursor;
+      while (cursor < first && /[0-9]/.test(raw[cursor])) {
+        if (++cursor - start > 10) return;
+      }
+      if (cursor === start || (cursor < first && !/\s/.test(raw[cursor]))) return;
+      header.push(raw.slice(start, cursor));
+    }
+    if (header.length !== count * 2) return;
     const offsets = [];
     for (let index = 0; index < count; index++) {
       const offset = first + Number(header[index * 2 + 1]);
@@ -465,12 +479,17 @@
       id = undefined;
       if (data.length > 1024 * 1024 || /\/Subtype\s*\/Image\b|\/Length1\b/.test(dict)) continue;
       inspected++;
-      if (/\/FlateDecode\b/.test(dict)) {
+      const compressed = /\/FlateDecode\b/.test(dict);
+      if (compressed) {
         if (budget.inflatedBytes >= pdfInflateLimit) continue;
         data = await inflateBytes(data, 'deflate', 2 * 1024 * 1024, budget);
       }
       if (!data) continue;
       if (/\/Type\s*\/ObjStm\b/.test(dict)) {
+        if (!compressed) {
+          if (budget.inflatedBytes + data.length > pdfInflateLimit) continue;
+          budget.inflatedBytes += data.length;
+        }
         expandObjectStream(dict, data, dictionaries, budget);
         continue;
       }

@@ -124,8 +124,10 @@ var GmailHelper = (() => {
 
   function documentAttachmentTitle(name, draft) {
     const number = name.match(/(?:^|_)(?:ATTACH|附件)(\d+)\.pdf$/i);
-    if (!number || !draft || !Number.isSafeInteger(draft.attachmentCount) ||
-        Number(number[1]) < 1 || Number(number[1]) > draft.attachmentCount) return '';
+    if (!number || !draft || !Number.isSafeInteger(draft.attachmentCount)) return '';
+    const count = draft.attachmentCount;
+    const index = Number(number[1]) - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= count) return '';
     const text = typeof draft.sourceText === 'string' ? draft.sourceText : '';
     const body = text.trim() || (draft.html || '').replace(/<(?:br|\/p|\/div)\b[^>]*>/gi, '\n')
       .replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ');
@@ -147,8 +149,6 @@ var GmailHelper = (() => {
       }
     }
     if (!descriptions.size && draft.attachmentCount > 1) {
-      const count = draft.attachmentCount;
-      const index = Number(number[1]) - 1;
       const normalized = body.replace(/\r\n?/g, '\n').replace(/[０-９]/g, digit => digit.normalize('NFKC'));
       const lists = normalized.matchAll(/(?:附件\s*[：:]|檢附|檢送|附上)\s*([^。；;]+)/g);
       for (const list of lists) {

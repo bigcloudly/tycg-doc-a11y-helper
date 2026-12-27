@@ -100,23 +100,48 @@
   const addressSelector = chipSelector + ', [role="option"], [data-name], [title*="@"], [aria-label*="@"]';
   function recipientChips(box, body, target) {
     const chips = new Map();
+    const groups = new Map();
     for (const node of box.querySelectorAll(addressSelector)) {
       if (body.contains(node) || node.closest('input, textarea, ' + auxiliarySelector + ', ' + senderSelector)) continue;
       const option = node.closest('[role="option"]');
       const chip = option || node.parentElement?.closest?.(chipSelector) || node;
       const inRow = target?.row.contains(chip);
-      const explicit = node.getAttribute('email') ||
-        node.getAttribute('data-email') || node.closest('[data-recipient-type], [name="to"], [name="cc"], [name="bcc"]');
-      if (!inRow && !explicit && !option && !node.getAttribute('data-hovercard-id')) continue;
+      const explicit = node.getAttribute('email') != null ||
+        node.getAttribute('data-email') != null || node.closest('[data-recipient-type], [name="to"], [name="cc"], [name="bcc"]');
+      if (!inRow && !explicit && !option && node.getAttribute('data-hovercard-id') == null) continue;
       if (!option && !explicit && node.closest(toggleSelector)) continue;
-      const addresses = chips.get(chip) || new Set();
-      for (const key of ['email', 'data-email', 'data-hovercard-id', 'data-name', 'title', 'aria-label']) {
-        const value = node.getAttribute(key) || '';
-        for (const address of value.match(/[^\s<>()，,:;"]+@[a-z0-9.-]+/gi) || []) {
-          if (helper.validateEmail(address)) addresses.add(address.toLowerCase());
+      if (!groups.has(chip)) groups.set(chip, new Set([chip]));
+      groups.get(chip).add(node);
+    }
+    for (const [chip, nodes] of groups) {
+      const addresses = new Set();
+      let hasAddress = false;
+      let invalid = false;
+      for (const node of nodes) {
+        for (const key of ['email', 'data-email', 'data-hovercard-id']) {
+          const value = node.getAttribute(key);
+          if (value == null) continue;
+          hasAddress = true;
+          if (!helper.validateEmail(value)) {
+            invalid = true;
+            break;
+          }
+          addresses.add(value.toLowerCase());
+        }
+        if (invalid || addresses.size > 1) break;
+      }
+      if (hasAddress) {
+        chips.set(chip, invalid ? new Set() : addresses);
+        continue;
+      }
+      for (const node of nodes) {
+        for (const value of [node.getAttribute('title'), node.getAttribute('aria-label'), node.textContent]) {
+          for (const address of value?.match(/[^\s<>()??:;"]+@[a-z0-9.-]+/gi) || []) {
+            if (helper.validateEmail(address)) addresses.add(address.toLowerCase());
+          }
         }
       }
-      if (addresses.size || explicit || option) chips.set(chip, addresses);
+      if (addresses.size || chip.closest('[role="option"]')) chips.set(chip, addresses);
     }
     return chips;
   }

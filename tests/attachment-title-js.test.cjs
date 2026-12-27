@@ -143,6 +143,14 @@ test('PDF 解壓上限跨串流累計，超限後仍可讀取未壓縮標題', a
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '招生簡章');
 });
 
+test('PDF ObjStm rejects oversized headers, extra tokens and non-integers', async () => {
+  for (const header of ['1 0 '.padEnd(200000), '1 0 2 ', '1 0x ']) {
+    const pdf = Buffer.from('%PDF-1.7\n8 0 obj\n<< /Type /ObjStm /N 1 /First ' + header.length +
+      ' >>\nstream\n' + header + '<< /Font << /F1 2 0 R >> >>\nendstream\nendobj');
+    assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '');
+  }
+});
+
 test('PDF ObjStm 字型資源、Identity-H CID、跨 Tj 與同一基線定位', async () => {
   const resources = '<< /Font << /F1 2 0 R /F2 3 0 R >> >>';
   const font = '<< /Subtype /Type0 /Encoding /Identity-H /ToUnicode 5 0 R >>';
