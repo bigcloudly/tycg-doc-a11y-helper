@@ -4,9 +4,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from scripts.pack_extension import build_zip
+from scripts.pack_extension import build_zip, collect_package_files
 
 
 class PackExtensionTest(unittest.TestCase):
@@ -85,9 +85,35 @@ class PackExtensionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build(web_accessible_resources=[{"resources": ["src/*.css"]}])
 
+    def test_invalid_output_preserves_file(self):
+        self.build()
+        for name, error in (
+            ("README.md", "Output path must end with .zip"),
+            ("fake.zip", "Refusing to overwrite non-zip file"),
+        ):
+            output = self.root / name
+            output.write_bytes(b"not a zip")
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, error):
+                    build_zip(self.root, output)
+                self.assertEqual(output.read_bytes(), b"not a zip")
+
+    def test_backslash_filename(self):
+        name = r"..\secret.js"
+        if os.name == "nt":
+            entry = Mock()
+            entry.name = name
+            reader = patch.object(Path, "iterdir", return_value=iter([entry]))
+            with reader, self.assertRaisesRegex(ValueError, "Unsafe filename"):
+                collect_package_files(self.root)
+        else:
+            self.create_file("src/" + name)
+            with self.assertRaisesRegex(ValueError, "Unsafe filename"):
+                collect_package_files(self.root)
+
     def test_atomic_replace(self):
         output, _, _ = self.build()
-        output.write_bytes(b"previous")
+        before = output.read_bytes()
         with patch("scripts.pack_extension.os.replace", side_effect=OSError("failed")) as replace:
             with self.assertRaisesRegex(OSError, "failed"):
                 self.build()
@@ -95,7 +121,7 @@ class PackExtensionTest(unittest.TestCase):
             self.assertEqual(source.parent, output.parent)
             self.assertEqual(source.suffix, ".tmp")
             self.assertEqual(destination, output)
-        self.assertEqual(output.read_bytes(), b"previous")
+        self.assertEqual(output.read_bytes(), before)
         self.assertFalse(list(output.parent.glob(".pack-*.tmp")))
         self.build()
         self.assertTrue(zipfile.is_zipfile(output))

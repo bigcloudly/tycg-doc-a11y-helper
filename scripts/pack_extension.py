@@ -119,8 +119,10 @@ def collect_package_files(root_dir):
     files = []
 
     def visit(path, ancestors):
-        _reject_link(path)
         name = path.name
+        if "\\" in name:
+            raise ValueError(f"Unsafe filename: {path}")
+        _reject_link(path)
         if name.startswith(".") or name.lower() in {"__pycache__", "thumbs.db"}:
             return
         target = _inside(root, path)
@@ -156,8 +158,12 @@ def _build_zip(root_dir, output_path):
     manifest_data = _read_regular_file(root, root / "manifest.json")
     version = validate_manifest(root, files, manifest_data=manifest_data)["version"]
     output = _output(root, version, output_path)
+    if output.suffix.lower() != ".zip":
+        raise ValueError("Output path must end with .zip")
     for path in (*reversed(output.parents), output):
         _reject_link(path)
+    if output.exists() and not (output.is_file() and zipfile.is_zipfile(output)):
+        raise ValueError("Refusing to overwrite non-zip file")
     resolved = output.resolve()
     if output_path is None:
         release = root / "release"
