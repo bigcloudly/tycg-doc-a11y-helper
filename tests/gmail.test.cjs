@@ -1591,6 +1591,8 @@ test('附件名稱截斷保留完整 Unicode 碼點並避開 Windows 裝置名�
   const prefix = '甲'.repeat(69);
   assert.deepEqual(helper.attachmentNames([file, file], [prefix + '😀', 'CON.']),
     [prefix + '.pdf', '_CON.pdf']);
+  assert.deepEqual(helper.attachmentNames([file, file], ['CON .資料', 'COM¹']),
+    ['_CON .資料.pdf', '_COM¹.pdf']);
   const long = { name: '甲'.repeat(248) + '😀乙.pdf' };
   assert.deepEqual(helper.attachmentNames([long, long], ['', '']), [long.name, '甲'.repeat(248) + '_2.pdf']);
 });

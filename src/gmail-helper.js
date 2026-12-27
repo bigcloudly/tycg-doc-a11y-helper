@@ -134,7 +134,10 @@ var GmailHelper = (() => {
       const cleaned = titles[index]?.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_')
         .replace(/\.{2,}/g, '_');
       let title = truncate(cleaned || '', 70).trim().replace(/[. ]+$/g, '');
-      if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(title)) title = '_' + title;
+      const deviceName = title.split('.')[0].trimEnd();
+      if (/^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/i.test(deviceName)) {
+        title = '_' + truncate(title, 69);
+      }
       const ext = original.match(/\.[^.]+$/)?.[0] || '';
       const stem = title || original.slice(0, original.length - ext.length);
       let name = title ? stem + ext : original;
