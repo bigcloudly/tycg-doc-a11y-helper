@@ -52,6 +52,10 @@
 
 ## 本機開發與測試
 
+### 打包 Chrome Web Store 上架套件（.zip）
+
+Windows 可雙擊 `scripts/pack-extension.cmd`，也可在專案根目錄執行 `python scripts/pack_extension.py`。套件預設輸出至 `release/`。
+
 ### 載入開發版擴充功能
 1. 複製本倉庫：
    ```bash

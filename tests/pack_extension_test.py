@@ -1,0 +1,66 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from scripts.pack_extension import build_zip
+
+
+class PackExtensionTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.manifest = {
+            "manifest_version": 3,
+            "name": "測試",
+            "version": "0.1",
+            "background": {"service_worker": "src/main.js"},
+            "icons": {"16": "icons/icon.png"},
+        }
+        for name in ("src/main.js", "icons/icon.png", "LICENSE"):
+            self.create_file(name)
+
+    def create_file(self, name):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def build(self, **changes):
+        manifest = self.manifest | changes
+        (self.root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return build_zip(self.root)
+
+    def test_package(self):
+        for name in (
+            ".git/config", "tests/test.py", "helper/tool.py", "README.md",
+            "icons/.DS_Store", "icons/Thumbs.db", "src/__pycache__/a.pyc",
+            "src/.hidden", "src/.private/a.js", "src/a.pyc", "src/a.pyo", "src/a.log",
+        ):
+            self.create_file(name)
+        output, count, size = self.build()
+        self.assertEqual(output, self.root / "release/tycg-doc-a11y-helper-v0.1.zip")
+        self.assertEqual(size, output.stat().st_size)
+        with zipfile.ZipFile(output) as archive:
+            expected = ["LICENSE", "icons/icon.png", "manifest.json", "src/main.js"]
+            self.assertEqual(archive.namelist(), expected)
+            self.assertEqual(count, len(expected))
+
+    def test_manifest_version(self):
+        with self.assertRaises(ValueError):
+            self.build(manifest_version=1)
+
+    def test_version(self):
+        for version in ("0.1-beta", "70000.0", "1.2.3.4.5"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                self.build(version=version)
+
+    def test_missing_file(self):
+        with self.assertRaises(ValueError):
+            self.build(options_page="src/missing.html")
+
+    def test_traversal(self):
+        for resource in ("../secret.js", "../*.js", r"..\secret.js"):
+            with self.subTest(resource=resource), self.assertRaises(ValueError):
+                self.build(web_accessible_resources=[{"resources": [resource]}])
