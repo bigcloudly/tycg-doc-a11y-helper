@@ -30,7 +30,8 @@ function applySettings(settings) {
   if ('gmailMaxAttachmentMb' in settings) maxAttachmentMb = GmailHelper.normalizeMaxAttachmentMb(settings.gmailMaxAttachmentMb);
   if ('gmailExpectedAccount' in settings) expectedAccount = GmailHelper.normalizeExpectedGmailAccount(settings.gmailExpectedAccount);
   showAccountNotice();
-  updateSummary();
+  if ('gmailMaxAttachmentMb' in settings && draft) refreshAttachmentNames();
+  else updateSummary();
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -61,8 +62,8 @@ $('account-index').oninput = $('auto-send').onchange = () => {
   }
   showAccountNotice();
 };
-$('manual-files').onchange = updateSummary;
-$('archive-files').onchange = updateSummary;
+$('manual-files').onchange = refreshAttachmentNames;
+$('archive-files').onchange = refreshAttachmentNames;
 
 let queuedDraft;
 let queuedReopen;
@@ -137,8 +138,10 @@ function addCheckbox(container, value, text, selected) {
   input.type = 'checkbox';
   input.value = value;
   input.checked = selected;
-  label.append(input, document.createTextNode(text));
+  const caption = document.createTextNode(text);
+  label.append(input, caption);
   container.append(label);
+  return caption;
 }
 
 for (const id of ['all', 'none']) {
@@ -300,6 +303,7 @@ function applyDraftMessage(next, reopen, nextVersion) {
   currentDraftVersion = nextVersion;
   archive = { files: [], folder: '', sourceKey: '' };
   $('archive-files').replaceChildren();
+  $('manual-names').replaceChildren();
   updateSummary();
   if (!reopen) {
     $('title').value = tidyTitle(draft.title);
@@ -313,6 +317,7 @@ function applyDraftMessage(next, reopen, nextVersion) {
     status.textContent = '';
   }
   loadRecipients().catch(error => { status.textContent = error.message; });
+  refreshAttachmentNames();
   scanAttachments();
 }
 
@@ -380,7 +385,7 @@ function renderFiles(result) {
   const previous = new Map([...$('archive-files').querySelectorAll('input')].map(input => [input.value, input.checked]));
   $('archive-files').replaceChildren();
   if (archive.sourceKey !== key) previous.clear();
-  archive = { ...result, sourceKey: key };
+  archive = { ...result, sourceKey: key, captions: new Map() };
   const converted = new Set(archive.files.filter(file => /_轉檔結果\.txt$/i.test(file.name))
     .map(file => file.name.replace(/_轉檔結果\.txt$/i, '').toLowerCase()));
   for (const file of archive.files) {
@@ -390,9 +395,58 @@ function renderFiles(result) {
     const selected = previous.get(file.name) ?? (!generated && GmailHelper.isDefaultGmailAttachment(file, draft.mergedFilename));
     const label = GmailHelper.isInternalApprovalFile(file.name, draft.mergedFilename)
       ? '（內部批核檔，預設不寄出）' : '';
-    addCheckbox($('archive-files'), file.name, file.name + label + '（' + file.size.toLocaleString() + ' 位元組）', selected);
+    const suffix = label + '（' + file.size.toLocaleString() + ' 位元組）';
+    const caption = addCheckbox($('archive-files'), file.name, file.name + suffix, selected);
+    archive.captions.set(file, { caption, suffix });
   }
+  refreshAttachmentNames();
+}
+
+const titleCache = new WeakMap();
+let previewVersion = 0;
+let previewNames;
+
+async function refreshAttachmentNames() {
+  const version = ++previewVersion;
+  previewNames = undefined;
   updateSummary();
+  const manual = [...$('manual-files').files];
+  const selected = checked('archive-files');
+  const originals = [...(archive.captions?.keys() || [])];
+  const files = [...originals.filter(file => selected.includes(file.name)), ...manual];
+  const others = originals.filter(file => !selected.includes(file.name));
+  const titles = new Map();
+  for (const file of [...files, ...others]) {
+    if (version !== previewVersion) return;
+    if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb) || !GmailHelper.canIdentifyTitle(file.name)) {
+      titles.set(file, '');
+      continue;
+    }
+    if (!titleCache.has(file)) {
+      const identify = async () => {
+        const source = archive.captions?.has(file) ? await readArchiveFile(file, archive.folder) : file;
+        return GmailHelper.attachmentTitle(source);
+      };
+      titleCache.set(file, identify().catch(() => ''));
+    }
+    titles.set(file, await titleCache.get(file));
+  }
+  if (version !== previewVersion) return;
+  try {
+    const names = GmailHelper.attachmentNames(files, files.map(file => titles.get(file)));
+    previewNames = new Map(files.map((file, index) => [file, names[index]]));
+    for (const [file, { caption, suffix }] of archive.captions || []) {
+      const name = previewNames.get(file) || GmailHelper.attachmentNames([file], [titles.get(file)])[0];
+      caption.textContent = name + suffix;
+    }
+    $('manual-names').replaceChildren(...manual.map(file => {
+      const line = document.createElement('div');
+      line.textContent = previewNames.get(file);
+      return line;
+    }));
+  } catch (error) {
+    status.textContent = error.message;
+  }
 }
 
 async function sendComposeChunks(attachments, tabId, composeId, accountIndex, checkDraft) {
@@ -531,9 +585,10 @@ async function scanAttachments() {
 }
 $('rescan').onclick = scanAttachments;
 
-async function openGmail(accountIndex = '0') {
-  const tabs = await chrome.tabs.query({ url: gmailOrigin });
-  const existing = tabs.find(tab => GmailHelper.isGmailTabForAccount(tab.url, accountIndex)) ||
+async function openGmail(accountIndex = '0', fresh = false) {
+  const tabs = fresh ? [] : await chrome.tabs.query({ url: gmailOrigin });
+  const matching = tabs.filter(tab => GmailHelper.isGmailTabForAccount(tab.url, accountIndex));
+  const existing = matching.find(tab => new URL(tab.url).hash === '#inbox') || matching[0] ||
     (accountIndex === '0' && tabs.find(tab => GmailHelper.isDefaultInboxAlias(tab.url)));
   const tab = existing ? await chrome.tabs.update(existing.id, { active: true }) :
     await chrome.tabs.create({ url: GmailHelper.buildGmailComposeUrl(accountIndex), active: true });
@@ -623,8 +678,6 @@ $('compose').onclick = async () => {
     const allowed = await chrome.permissions.request({ origins: [gmailOrigin] });
     checkDraft();
     if (!allowed) throw new Error('請允許存取 Gmail 網頁。');
-    const { tabId, newTab } = await openGmail(accountIndex);
-    checkDraft();
     const attachments = [];
     for (const file of files) {
       attachments.push(await readArchiveFile(file, selectedFolder, selectedSubFolder));
@@ -634,26 +687,49 @@ $('compose').onclick = async () => {
       attachments.push(await encodeFile(file));
       checkDraft();
     }
-    await checkGmailTab(tabId, accountIndex);
+    if (attachments.length) {
+      const titles = [];
+      for (const item of attachments) {
+        titles.push(await GmailHelper.attachmentTitle(item));
+        checkDraft();
+      }
+      const outgoing = GmailHelper.attachmentNames(attachments, titles);
+      if (!previewNames || selected.some((file, index) => previewNames.get(file) !== outgoing[index])) {
+        selected.forEach((file, index) => titleCache.set(file, titles[index]));
+        await refreshAttachmentNames();
+        throw new Error('附件檔名仍在辨識或已變更，請確認預覽後再帶入。');
+      }
+      attachments.forEach((item, index) => { item.name = outgoing[index]; });
+    }
+    async function deliver({ tabId, newTab }) {
+      await checkGmailTab(tabId, accountIndex);
+      checkDraft();
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['src/gmail-helper.js', 'src/gmail-compose.js'] });
+      await checkGmailTab(tabId, accountIndex);
+      await verifySession();
+      const composeId = crypto.randomUUID();
+      lastComposeId = activeComposeId = composeId;
+      activeComposeTabId = tabId;
+      const outgoing = attachments.slice();
+      await sendComposeChunks(outgoing, tabId, composeId, accountIndex, checkDraft);
+      checkDraft();
+      return chrome.tabs.sendMessage(tabId, {
+        type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments: outgoing, newTab,
+          sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount, accountIndex, maxBytes, sendMode }
+      });
+    }
+    let target = await openGmail(accountIndex);
     checkDraft();
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/gmail-helper.js', 'src/gmail-compose.js'] });
-    await checkGmailTab(tabId, accountIndex);
+    let result = await deliver(target);
+    if (result?.ok && result.retryNewTab && !target.newTab) {
+      await verifySession();
+      target = await openGmail(accountIndex, true);
+      result = await deliver(target);
+    }
     checkDraft();
-    await verifySession();
-    checkDraft();
-    const composeId = crypto.randomUUID();
-    lastComposeId = activeComposeId = composeId;
-    activeComposeTabId = tabId;
-    await sendComposeChunks(attachments, tabId, composeId, accountIndex, checkDraft);
-    checkDraft();
-    const result = await chrome.tabs.sendMessage(tabId, {
-      type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments, newTab,
-        sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount, accountIndex, maxBytes, sendMode }
-    });
-    checkDraft();
-    if (!result?.ok) throw new Error(result?.error || '無法帶入 Gmail 撰寫視窗。');
+    if (!result?.ok || result.retryNewTab) throw new Error(result?.error || '無法帶入 Gmail 撰寫視窗。');
     if (result.sent === true) {
-      confirmedComposeId = composeId;
+      confirmedComposeId = activeComposeId;
       $('post-send-actions').hidden = false;
       status.textContent = 'Gmail 已寄出。';
     } else {

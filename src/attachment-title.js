@@ -252,7 +252,7 @@
         if (!inflated) continue;
         rawText = new TextDecoder('utf-8', { fatal: false }).decode(inflated);
       } else {
-        rawText = latin.slice(start, end);
+        rawText = new TextDecoder().decode(bytes.subarray(start, end));
       }
       if (/BT[\s\S]*?ET/.test(rawText)) {
         const decoded = decodePdfTextOperators(rawText);

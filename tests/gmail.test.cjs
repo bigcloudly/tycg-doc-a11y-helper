@@ -188,7 +188,7 @@ test('只複用預設帳號，切換帳號後拒絕繼續帶入', async () => {
     create: async ({ url }) => ({ ...preferred, url }),
     get: async () => preferred
   };
-  const context = vm.createContext({ chrome: { tabs }, GmailHelper: helper, gmailOrigin: 'https://mail.google.com/*' });
+  const context = vm.createContext({ URL, chrome: { tabs }, GmailHelper: helper, gmailOrigin: 'https://mail.google.com/*' });
   const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
   vm.runInContext(source.slice(source.indexOf('async function openGmail'), source.indexOf("$('compose').onclick")), context);
   assert.equal((await context.openGmail()).newTab, false);
@@ -236,17 +236,25 @@ test('手選合併檔或勾選批核檔，取消確認會在要求權限與讀�
     context.window.confirm = () => true;
     context.crypto = crypto;
     context.gmailOrigin = 'https://mail.google.com/*';
-    context.openGmail = async () => ({ tabId: 1 });
+    context.openGmail = async (_, fresh) => ({ tabId: fresh ? 2 : 1, newTab: fresh });
     context.checkGmailTab = async () => {};
-    context.readArchiveFile = context.encodeFile = async file => ({ ...file, base64: 'YWJj' });
+    const pdf = Buffer.from('%PDF-1.4\n<<>>stream\nBT (研習簡章) Tj ET\nendstream');
+    file.size = pdf.length;
+    context.readArchiveFile = context.encodeFile = async file => ({ ...file, base64: pdf.toString('base64') });
+    context.previewNames = new Map([[file, '研習簡章.pdf']]);
     context.chrome.permissions = { request: async () => true };
     context.chrome.scripting = { executeScript: async () => {} };
-    context.chrome.tabs = { sendMessage: async (_, message) => {
+    const targets = [];
+    context.chrome.tabs = { sendMessage: async (tabId, message) => {
+      targets.push(tabId);
       assert.equal(message.payload.sendMode, 'draft');
       assert.equal(message.payload.accountIndex, '1');
+      assert.equal(message.payload.attachments[0].name, '研習簡章.pdf');
+      if (tabId === 1) return { ok: true, retryNewTab: true };
       return { ok: true, sent: false };
     } };
     await elements.compose.onclick();
+    assert.deepEqual(targets, [1, 2]);
     assert.match(elements.status.textContent, /已改為停留撰寫視窗/);
   }
 });
@@ -458,7 +466,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
@@ -473,6 +481,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let ticks = 0;
     let checks = 0;
     const clock = t.mock.method(Date, 'now', () => {
+      if (scenario === 'no-compose') return ++ticks * 8000;
       if (['shared-label', 'shared-bcc'].includes(scenario) && checks) return ++ticks * 16000;
       if (!attached.length) return 0;
       return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
@@ -611,9 +620,19 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       }
     };
     wrapper.parentElement = box;
-    const subject = { ...field(), isConnected: true, closest: () => box, getClientRects: () => [1] };
+    const subject = { ...field(), isConnected: true, closest: selector => selector === '[role="dialog"]' ? box : null, getClientRects: () => [1] };
     const previous = { value: '舊草稿' };
     const subjects = /^(auto|manual)-/.test(scenario) && scenario !== 'auto-initial-other' ? [] : [previous];
+    const modern = ['撰寫', 'Compose', '寫信'].includes(scenario);
+    if (scenario === 'new-tab') subjects.splice(0, 1, subject);
+    const composeControl = {
+      closest: () => null, getClientRects: () => [1],
+      textContent: scenario === '撰寫' ? scenario : '',
+      getAttribute: key => key === 'aria-label' && modern && scenario !== '撰寫' ? scenario :
+        key === 'gh' && !modern ? 'cm' : null,
+      click: () => subjects.push(subject, ...(scenario === 'multiple' ? [{ ...subject }] : []))
+    };
+    const decoy = { ...composeControl, click: () => assert.fail('誤點其他按鈕') };
     let notifyMutation;
     globalThis.MutationObserver = class {
       constructor(callback) { notifyMutation = callback; }
@@ -628,6 +647,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       title: scenario === 'from-only' ? '' : 'alice-bob@example.com - Gmail',
       createElement: template,
       querySelectorAll: selector => {
+        if (selector.includes('[gh="cm"]')) return [
+          { ...decoy, getClientRects: () => [] }, { ...decoy, disabled: true },
+          { ...decoy, textContent: 'Compose settings', getAttribute: () => null },
+          ...(scenario === 'no-compose' ? [] : [composeControl])
+        ];
         if (selector.includes('subjectbox')) return subjects;
         if (selector.includes('alertdialog') && scenario === 'drive-name') {
           return [{ innerText: 'Google Drive link', querySelectorAll: () => [], querySelector: () => null }];
@@ -643,7 +667,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         }
         return [];
       },
-      querySelector: selector => selector === '[gh="cm"]' ? { click: () => subjects.push(subject, ...(scenario === 'multiple' ? [{ ...subject }] : [])) } : null
+      querySelector: () => null
     };
     globalThis.chrome = { runtime: { async sendMessage() {
       if (body.textContent && !attached.length) {
@@ -720,7 +744,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         return poll && selector.includes('subjectbox') ? [...result, { getClientRects: () => [1] }] : result;
       };
     }
-    const action = compose({ sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
+    const action = compose({ newTab: scenario === 'new-tab', sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
       draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
       attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
     if (auto || manual) {
@@ -805,6 +829,13 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       clock.mock.restore();
       continue;
     }
+    if (scenario === 'no-compose') {
+      assert.deepEqual(await action, { retryNewTab: true });
+      assert.equal(subject.value, '');
+      assert.equal(attached.length, 0);
+      clock.mock.restore();
+      continue;
+    }
     if (scenario.startsWith('from-')) {
       await assert.rejects(action, /登入帳號/);
       clock.mock.restore();
@@ -882,7 +913,8 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
     archive: { files: [file], folder: '', sourceKey: 'browser:old', browserSubFolder: '1150101-test' },
     window: { addEventListener: (_, listener) => { context.receive = listener; } },
     chrome: { storage: { session: { get: async key => ({ [key]: session }) } } },
-    $: () => ({ replaceChildren() { cleared = true; } }),
+    $: () => ({ files: [], replaceChildren() { cleared = true; } }),
+    checked: () => [], GmailHelper: helper,
     updateSummary() {}, scanAttachments() {}, loadRecipients: async () => {}
   });
   vm.runInContext(script.slice(script.indexOf('let sessionReadQueue'), script.indexOf('async function helperRequest')), context);
@@ -923,7 +955,7 @@ test('撰寫中單獨重開採用受信任目錄，拒絕覆寫及舊來源讀�
   let resets = 0;
   Object.assign(context, {
     tidyTitle: title => title, setBody: () => { resets++; }, status: {},
-    $: () => ({ replaceChildren() {}, click() {} })
+    $: () => ({ files: [], replaceChildren() {}, click() {} })
   });
   session.draftVersion = 3;
   session.draft = { ...draft, title: '新主旨' };
@@ -1230,7 +1262,7 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
       editor: { innerHTML: '內文', textContent: '內文' },
       checked: () => [], selectedRecipients: () => ['a@example.com'],
       tidyTitle: title => title, setBody() {}, updateSummary() {}, scanAttachments() {}, loadRecipients: async () => {},
-      openGmail: async () => ({ tabId: 1 }), checkGmailTab: async () => {},
+      refreshAttachmentNames() {}, openGmail: async () => ({ tabId: 1 }), checkGmailTab: async () => {},
       chrome: {
         runtime: { id: 'extension', onMessage: { addListener: fn => { context.notify = fn; } } },
         storage: { session: { get: async key => ({ [key]: session }) } },
@@ -1500,6 +1532,35 @@ test('Gmail Phase 2 normalization, account URLs and attachment gates', () => {
   for (const mode of ['draft', 'auto']) {
     assert.throws(() => helper.checkSendSize([{ size: limit + 1 }], limit, mode, '@example.com'), /1 MB/);
   }
+});
+
+test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒及去重', async () => {
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  const pdf = Buffer.from('%PDF-1.4\n<<>>stream\nBT (研習/活動?簡章) Tj ET\nendstream');
+  const files = ['sample_ATTACH1.pdf', 'sample_ATTACH2.pdf', 'sample_ATTACH3.pdf']
+    .map(name => ({ name, size: pdf.length }));
+  const manual = new File([pdf], '手選.PDF');
+  const captions = new Map(files.map(file => [file, { caption: {}, suffix: '' }]));
+  const names = [];
+  const elements = {
+    'manual-files': { files: [manual] },
+    'manual-names': { replaceChildren: (...lines) => names.splice(0, names.length, ...lines.map(line => line.textContent)) }
+  };
+  const context = vm.createContext({
+    GmailHelper: helper, maxAttachmentMb: 25, archive: { files, captions }, status: {},
+    $: id => elements[id], document: { createElement: () => ({}) }, updateSummary() {},
+    checked: () => files.map(file => file.name),
+    readArchiveFile: async file => ({ ...file, base64: file === files[2] ? 'YWJj' : pdf.toString('base64') })
+  });
+  vm.runInContext(source.slice(source.indexOf('const titleCache'), source.indexOf('async function sendComposeChunks')), context);
+  await context.refreshAttachmentNames();
+  assert.deepEqual([...captions.values()].map(item => item.caption.textContent),
+    ['研習_活動_簡章.pdf', '研習_活動_簡章_2.pdf', 'sample_ATTACH3.pdf']);
+  assert.deepEqual(names, ['研習_活動_簡章_3.PDF']);
+  assert.equal(files[0].name, 'sample_ATTACH1.pdf');
+  assert.equal(manual.name, '手選.PDF');
+  assert.deepEqual(helper.attachmentNames(files.slice(0, 1), ['../研習\\活動:*?簡章']), ['__研習_活動___簡章.pdf']);
+  assert.throws(() => helper.attachmentNames([{ name: '../bad.pdf' }], ['研習簡章']), /檔名不安全/);
 });
 
 test('超過 12 MiB 的瀏覽器附件分段讀取、傳送與還原', async () => {

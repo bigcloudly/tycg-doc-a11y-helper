@@ -108,6 +108,44 @@ var GmailHelper = (() => {
     return name;
   }
 
+  function canIdentifyTitle(name) {
+    return /\.(?:pdf|docx|xlsx|odt|ods|pptx|txt)$/i.test(name);
+  }
+
+  async function attachmentTitle(file) {
+    if (!canIdentifyTitle(file.name)) return '';
+    try {
+      const extractor = typeof module !== 'undefined' && module.exports
+        ? require('./attachment-title.js') : QingxiAttachmentTitle;
+      const bytes = file.base64 === undefined ? new Uint8Array(await file.arrayBuffer())
+        : Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
+      return await extractor.extractAttachmentTitleFromBytes(bytes, file.name);
+    } catch {
+      return '';
+    }
+  }
+
+  function attachmentNames(files, titles) {
+    const used = new Set(files.filter((file, index) => !titles[index]).map(file => file.name.toLowerCase()));
+    const assigned = new Set();
+    return files.map((file, index) => {
+      const original = checkFilename(file.name);
+      const title = titles[index]?.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '_')
+        .replace(/\.{2,}/g, '_').slice(0, 70).trim().replace(/[. ]+$/g, '');
+      const ext = original.match(/\.[^.]+$/)?.[0] || '';
+      const stem = title || original.slice(0, original.length - ext.length);
+      let name = title ? stem + ext : original;
+      for (let number = 2; assigned.has(name.toLowerCase()) || (title && used.has(name.toLowerCase())); number++) {
+        const suffix = '_' + number;
+        const limit = 255 - ext.length - suffix.length;
+        if (limit < 1) throw new Error('附件副檔名過長，無法加上序號。');
+        name = stem.slice(0, limit) + suffix + ext;
+      }
+      assigned.add(name.toLowerCase());
+      return checkFilename(name);
+    });
+  }
+
   function normalizeFolder(path) {
     if (typeof path !== 'string' || controls.test(path)) throw new Error('存檔路徑格式錯誤。');
     const absolute = path.replace(/\//g, '\\');
@@ -286,7 +324,7 @@ var GmailHelper = (() => {
 
   return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
     isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
-    checkFilename, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
+    checkFilename, canIdentifyTitle, attachmentTitle, attachmentNames, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
     normalizeAccountIndex, normalizeSendMode, normalizeMaxAttachmentMb, maxBytesForMb, estimateMimeBytes,
     isGmailTabForAccount, checkSendSize, validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
 })();

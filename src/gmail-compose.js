@@ -12,14 +12,14 @@
   const attachmentError = '無法確認 Gmail 是否已掛載所有附件，請至 Gmail 撰寫視窗核對後再手動傳送';
   const bodySelector = 'div[role="textbox"][g_editable="true"], div[aria-label*="郵件內文"], div[aria-label*="Message Body"]';
 
-  async function waitFor(find, message) {
+  async function waitFor(find, message, allowTimeout = false) {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       const result = find();
       if (result) return result;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    throw new Error(message);
+    if (!allowTimeout) throw new Error(message);
   }
 
   function setValue(field, value, check) {
@@ -297,24 +297,35 @@
 
     const subjects = () => [...page.querySelectorAll(subjectSelector)];
     const previous = new Set(subjects());
-    // The compose URL normally opens a blank window. Some inboxes ignore the hash.
-    if (newTab && !previous.size) {
-      const deadline = Date.now() + 2500;
-      while (!subjects().length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const useOpened = newTab && subjects().length > 0;
-    if (!useOpened) {
-      const button = await waitFor(() => page.querySelector('[gh="cm"]'), '找不到 Gmail 撰寫按鈕，請確認已登入。');
-      await ensureActive(checkPage);
-      button.click();
-    }
     const candidateSubjects = () => subjects().filter(field =>
-      (useOpened || !previous.has(field)) && field.getClientRects().length);
-    const subject = await waitFor(() => {
+      (newTab || !previous.has(field)) && visible(field));
+    const opened = () => {
       const candidates = candidateSubjects();
       if (candidates.length > 1) throw new Error('偵測到多個 Gmail 撰寫視窗。');
       return candidates[0];
-    }, 'Gmail 撰寫視窗尚未開啟，請確認已登入。');
+    };
+    const start = Date.now();
+    const ready = await waitFor(() => {
+      checkActive();
+      checkPage();
+      if (opened()) return true;
+      // Give the compose URL time to open its own dialog before clicking.
+      if (newTab && Date.now() - start < 2500) return false;
+      return composeButton(page);
+    }, '找不到 Gmail 撰寫按鈕，請確認已登入。', !newTab);
+    if (!ready) {
+      await ensureActive(checkPage);
+      if (!opened() && !composeButton(page)) return { retryNewTab: true };
+      throw new Error('Gmail 撰寫視窗已變更，請重試。');
+    }
+    if (ready !== true) {
+      await ensureActive(checkPage);
+      if (!opened()) {
+        if (composeButton(page) !== ready) throw new Error('Gmail 撰寫按鈕已變更，請重試。');
+        ready.click();
+      }
+    }
+    const subject = await waitFor(opened, 'Gmail 撰寫視窗尚未開啟，請確認已登入。');
     const box = subject.closest('[role="dialog"]');
     if (!box) throw new Error('無法辨識 Gmail 撰寫視窗。');
     const body = await waitFor(() => box.querySelector(bodySelector), '找不到 Gmail 郵件內文欄位。');
@@ -444,6 +455,24 @@
     return node.isConnected !== false && node.getClientRects().length > 0 &&
       !node.closest?.('[hidden], [aria-hidden="true"], [inert]') &&
       globalThis.getComputedStyle?.(node).visibility !== 'hidden';
+  }
+
+  function composeButton(page) {
+    const selector = '[gh="cm"], .T-I.T-I-KE.L3, button, [role="button"]';
+    const label = /^(?:撰寫|寫信|Compose)(?:\s*[(（]c[)）])?$/i;
+    const matches = [...page.querySelectorAll(selector)].filter(node => {
+      if (!visible(node) || node.disabled ||
+          node.closest('[disabled], [aria-disabled="true"], [role="dialog"], [role="menu"], [role="main"], [contenteditable="true"]')) return false;
+      const aria = node.getAttribute('aria-label')?.trim();
+      if (aria) return label.test(aria);
+      const text = (node.innerText || node.textContent || '').trim();
+      if (text) return label.test(text);
+      const tooltip = node.getAttribute('data-tooltip')?.trim();
+      if (tooltip) return label.test(tooltip);
+      return node.getAttribute('gh') === 'cm' || node.matches('.T-I.T-I-KE.L3');
+    });
+    if (matches.length > 1) throw new Error('偵測到多個 Gmail 撰寫按鈕，請確認頁面。');
+    return matches[0];
   }
 
   function sendButton(box) {
