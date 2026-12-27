@@ -91,26 +91,44 @@
     return '';
   }
 
-  async function inflateBytes(bytes, format, limit = Infinity) {
+  const pdfInflateLimit = 8 * 1024 * 1024;
+
+  async function inflateBytes(bytes, format, limit = Infinity, budget) {
     if (typeof DecompressionStream !== 'function') return null;
     try {
       const ds = new DecompressionStream(format);
       const writer = ds.writable.getWriter();
-      const writing = writer.write(bytes).then(() => writer.close()).catch(() => false);
+      const reader = ds.readable.getReader();
+      let stopped = false;
+      async function stop() {
+        stopped = true;
+        await Promise.allSettled([reader.cancel(), writer.abort()]);
+        return null;
+      }
+      const writing = (async () => {
+        for (let offset = 0; offset < bytes.length; offset += 16384) {
+          if (stopped) return false;
+          await writer.write(bytes.subarray(offset, offset + 16384));
+        }
+        if (stopped) return false;
+        await writer.close();
+        return true;
+      })().catch(() => false);
       let total = 0;
       const chunks = [];
-      const reader = ds.readable.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.length;
-        if (total > limit) {
-          await reader.cancel();
-          return null;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (budget) budget.inflatedBytes += value.length;
+          if (total > limit || budget?.inflatedBytes > pdfInflateLimit) return stop();
+          chunks.push(value);
         }
-        chunks.push(value);
+        if (!await writing) return stop();
+      } catch {
+        return stop();
       }
-      if (await writing === false) return null;
       const out = new Uint8Array(total);
       let offset = 0;
       for (const c of chunks) { out.set(c, offset); offset += c.length; }
@@ -231,7 +249,8 @@
     return hex.replace(/[0-9a-f]{4}/gi, unit => String.fromCharCode(parseInt(unit, 16)));
   }
 
-  function parseCMap(text) {
+  function parseCMap(text, budget) {
+    if (budget.cmapSteps > 100000) return new Map();
     const map = new Map();
     for (const block of text.matchAll(/beginbf(char|range)\b([\s\S]*?)endbf\1\b/g)) {
       const range = block[1] === 'range';
@@ -242,9 +261,13 @@
         const start = parseInt(entry[1], 16);
         const end = range ? parseInt(entry[2], 16) : start;
         const base = entry[range ? 3 : 2];
+        if (entry[1].length > 8 || end - start > 65535 || end < start || base?.length > 64) {
+          if (++budget.cmapSteps > 100000) return map;
+          continue;
+        }
         const list = entry[4]?.match(/[\da-f]+/gi);
-        if (entry[1].length > 8 || end - start > 65535 || base?.length > 64) continue;
         for (let code = start; code <= end; code++) {
+          if (++budget.cmapSteps > 100000) return map;
           if (map.size >= 65536) return map;
           const offset = code - start;
           const hex = list ? list[offset] : offset
@@ -279,33 +302,77 @@
     let map = defaultMap;
     let pending = '';
     let inside = false;
-    const tokens = /\/([^\s/()[\]<>]+)\s+[\d.+-]+\s+Tf\b|<([\da-fA-F\s]+)>|\(((?:\\[\s\S]|[^()\\])*)\)|\b(?:BT|ET|Td|TD|Tm|Tj|TJ)\b|T\*|%[^\r\n]*/g;
-    for (const token of stream.matchAll(tokens)) {
-      if (token[0] === 'BT') inside = true;
-      if (!inside || token[0].startsWith('%')) continue;
-      if (token[1]) {
-        map = fonts.has(token[1]) ? fonts.get(token[1]) : defaultMap;
-      } else if (token[2]) {
-        pending += decodeGlyphs(token[2], map);
-      } else if (token[3]) {
-        pending += token[3].replace(/\\([()\\])/g, '$1');
-      } else {
-        if (token[0] === 'Tj' || token[0] === 'TJ') {
-          line += pending;
-        } else {
-          if (line) lines.push(line);
-          line = '';
-          if (token[0] === 'ET') inside = false;
-        }
-        pending = '';
+    let arrayDepth = 0;
+    let fontName = '';
+    const delimiter = /[\s\0()[\]<>/%'"]/;
+    let i = 0;
+    while (i < stream.length && lines.length < 100) {
+      const ch = stream[i++];
+      if (/[\s\0]/.test(ch)) continue;
+      if (ch === '%') {
+        while (i < stream.length && !/[\r\n]/.test(stream[i])) i++;
+        continue;
       }
-      if (lines.length >= 100) break;
+      if (ch === '(') {
+        const start = i;
+        let depth = 1;
+        while (i < stream.length && depth) {
+          const next = stream[i++];
+          if (next === '\\') i++;
+          else if (next === '(') depth++;
+          else if (next === ')') depth--;
+        }
+        if (depth) break;
+        if (inside) pending += stream.slice(start, i - 1).replace(/\\([()\\])/g, '$1');
+        continue;
+      }
+      if (ch === '<' && stream[i] !== '<') {
+        const end = stream.indexOf('>', i);
+        if (end < 0) break;
+        if (inside) pending += decodeGlyphs(stream.slice(i, end), map);
+        i = end + 1;
+        continue;
+      }
+      if (ch === '<' || ch === '>') {
+        if (stream[i] === ch) i++;
+        continue;
+      }
+      if (ch === '[' || ch === ']') {
+        arrayDepth = ch === '[' ? arrayDepth + 1 : Math.max(0, arrayDepth - 1);
+        continue;
+      }
+      const start = i - 1;
+      if (ch !== "'" && ch !== '"') {
+        while (i < stream.length && !delimiter.test(stream[i])) i++;
+      }
+      if (arrayDepth) continue;
+      const op = stream.slice(start, i);
+      if (op === 'BT') inside = true;
+      if (!inside) continue;
+      if (ch === '/') {
+        fontName = op.slice(1);
+        continue;
+      }
+      if (op === 'Tf') {
+        map = fonts.has(fontName) ? fonts.get(fontName) : defaultMap;
+      } else if (op === 'Tj' || op === 'TJ') {
+        line += pending;
+      } else if (['BT', 'ET', 'Td', 'TD', 'Tm', 'T*', "'", '"'].includes(op)) {
+        if (line) lines.push(line);
+        line = op === "'" || op === '"' ? pending : '';
+        if (op === 'ET') inside = false;
+      } else if (/^[\d.+-]+$/.test(op)) {
+        continue;
+      }
+      pending = '';
+      fontName = '';
     }
     return lines.join('\n');
   }
 
   async function extractPdfTitle(bytes) {
     const latin = new TextDecoder('latin1').decode(bytes);
+    const budget = { cmapSteps: 0, inflatedBytes: 0 };
     const streams = [];
     const maps = new Map();
     const dictionaries = [];
@@ -335,12 +402,15 @@
       id = undefined;
       if (data.length > 1024 * 1024 || /\/Subtype\s*\/Image\b|\/Length1\b/.test(dict)) continue;
       inspected++;
-      if (/\/FlateDecode\b/.test(dict)) data = await inflateBytes(data, 'deflate', 2 * 1024 * 1024);
+      if (/\/FlateDecode\b/.test(dict)) {
+        if (budget.inflatedBytes >= pdfInflateLimit) continue;
+        data = await inflateBytes(data, 'deflate', 2 * 1024 * 1024, budget);
+      }
       if (!data) continue;
       const raw = new TextDecoder().decode(data);
       if (/beginbf(?:char|range)\b/.test(raw)) {
-        maps.set(streamId, parseCMap(raw));
-      } else if (/\bBT\b/.test(raw) && /\bT[jJ]\b/.test(raw)) {
+        maps.set(streamId, parseCMap(raw, budget));
+      } else if (/\bBT\b/.test(raw)) {
         streams.push(raw);
       }
     }

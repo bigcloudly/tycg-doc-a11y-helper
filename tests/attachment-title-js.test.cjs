@@ -106,3 +106,34 @@ test('PDF 支援 UTF-16BE BOM，無文字的掃描檔保留空標題', async () 
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf('BT <FEFF78147FD27C217AE0> Tj ET')), '研習簡章');
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf('q /Image1 Do Q')), '');
 });
+
+test('PDF 重複 CMap 範圍與未閉合字串在兩秒內結束', { timeout: 2000 }, async () => {
+  const started = performance.now();
+  const stream = text => '<<>>stream\n' + text + '\nendstream\n';
+  const read = text => api.extractAttachmentTitleFromBytes(Buffer.from('%PDF-1.7\n' + text));
+  const ranges = '<0000> <FFFE> <0000>\n'.repeat(20000);
+  const cmap = stream('20000 beginbfrange\n' + ranges + 'endbfrange');
+  assert.equal(await read(cmap + stream('BT <0001> Tj ET')), '');
+  assert.equal(await read(stream('BT ' + '('.repeat(300000) + ' Tj ET')), '');
+  assert.ok(performance.now() - started < 2000);
+});
+
+test('PDF 引號運算子與巢狀字串保留標題', async () => {
+  for (const content of ["(研習(簡章))'", '0 0 (研習(簡章))"']) {
+    const pdf = Buffer.from('%PDF-1.7\n<<>>stream\nBT ' + content + ' ET\nendstream');
+    assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '研習(簡章)');
+  }
+});
+
+test('PDF 解壓上限跨串流累計，超限後仍可讀取未壓縮標題', async () => {
+  const compressed = text => {
+    const bytes = zlib.deflateSync(text);
+    return Buffer.concat([Buffer.from('<< /Filter /FlateDecode >>\nstream\n'),
+      bytes, Buffer.from('\nendstream\n')]);
+  };
+  const padding = compressed(' '.repeat(2 * 1024 * 1024));
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), padding, padding, padding,
+    compressed(' '.repeat(2 * 1024 * 1024 - 1)),
+    compressed('BT (研習簡章) Tj ET'), Buffer.from('<<>>stream\nBT (招生簡章) Tj ET\nendstream')]);
+  assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '招生簡章');
+});
