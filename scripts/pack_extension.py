@@ -2,9 +2,16 @@
 
 import argparse
 import json
+import os
 import re
+import tempfile
 import zipfile
 from pathlib import Path, PureWindowsPath
+
+
+def _reject_link(path):
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise ValueError(f"Symbolic link or junction: {path}")
 
 
 def _inside(root, path):
@@ -32,12 +39,28 @@ def _resources(manifest):
     for script in manifest.get("content_scripts", []):
         yield from script.get("js", [])
         yield from script.get("css", [])
-    for group in manifest.get("web_accessible_resources", []):
-        yield from group.get("resources", [])
+
+
+def _validate_resource(resource, names, allow_wildcard=False):
+    if not isinstance(resource, str) or not resource:
+        raise ValueError("Invalid resource path")
+    windows = PureWindowsPath(resource)
+    if windows.anchor or ".." in windows.parts:
+        raise ValueError(f"Unsafe resource: {resource}")
+    relative = resource.replace("\\", "/")
+    if "*" in relative:
+        if allow_wildcard:
+            pattern = re.escape(relative).replace(r"\*", ".*")
+            if any(re.fullmatch(pattern, name) for name in names):
+                return
+    elif relative in names:
+        return
+    raise ValueError(f"Invalid or missing resource: {resource}")
 
 
 def validate_manifest(root_dir):
     root = Path(root_dir).resolve()
+    _reject_link(root / "manifest.json")
     path = _inside(root, root / "manifest.json")
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest.get("manifest_version") != 3:
@@ -47,26 +70,17 @@ def validate_manifest(root_dir):
         raise ValueError("Invalid name")
     version = manifest.get("version")
     if (not isinstance(version, str)
-            or not re.fullmatch(r"\d+(?:\.\d+){0,3}", version, re.ASCII)
+            or not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,3}", version, re.ASCII)
+            or not any(part != "0" for part in version.split("."))
             or any(int(part) > 65535 for part in version.split("."))):
         raise ValueError("Invalid version")
 
+    names = {name for _, name in collect_package_files(root)}
     for resource in _resources(manifest):
-        if not isinstance(resource, str) or not resource:
-            raise ValueError("Invalid resource path")
-        windows = PureWindowsPath(resource)
-        if windows.anchor or ".." in windows.parts:
-            raise ValueError(f"Unsafe resource: {resource}")
-        relative = resource.replace("\\", "/")
-        if "*" in relative:
-            prefix = relative.split("*", 1)[0].rpartition("/")[0]
-            target = (root / prefix).resolve()
-            if not target.is_relative_to(root):
-                raise ValueError(f"Unsafe resource: {resource}")
-        else:
-            target = (root / relative).resolve()
-            if target == root or not target.is_relative_to(root) or not target.is_file():
-                raise ValueError(f"Invalid or missing resource: {resource}")
+        _validate_resource(resource, names)
+    for group in manifest.get("web_accessible_resources", []):
+        for resource in group.get("resources", []):
+            _validate_resource(resource, names, allow_wildcard=True)
     return manifest
 
 
@@ -75,6 +89,7 @@ def collect_package_files(root_dir):
     files = []
 
     def visit(path, ancestors):
+        _reject_link(path)
         name = path.name
         if (name.startswith(".") or name.lower() in {"__pycache__", "thumbs.db"}
                 or path.suffix.lower() in {".pyc", ".pyo", ".log"}):
@@ -90,7 +105,8 @@ def collect_package_files(root_dir):
 
     for name in ("manifest.json", "LICENSE", "src", "icons"):
         path = root / name
-        if path.is_symlink() or (path.is_file() if name in ("manifest.json", "LICENSE") else path.is_dir()):
+        _reject_link(path)
+        if path.is_file() if name in ("manifest.json", "LICENSE") else path.is_dir():
             visit(path, set())
     return sorted(files, key=lambda item: item[1])
 
@@ -106,12 +122,29 @@ def build_zip(root_dir, output_path=None):
     version = validate_manifest(root)["version"]
     files = collect_package_files(root)
     output = _output(root, version, output_path)
+    _reject_link(output.parent)
+    _reject_link(output)
+    if output_path is None:
+        for path in (output.parent, output):
+            resolved = path.resolve()
+            if resolved == root or not resolved.is_relative_to(root):
+                raise ValueError(f"Output outside extension: {path}")
     if any(path == output.resolve() for path, _ in files):
         raise ValueError("Output would overwrite a package file")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path, arcname in files:
-            archive.write(path, arcname)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=output.parent, prefix=".pack-", suffix=".tmp", delete=False
+        ) as temporary:
+            tmp_path = Path(temporary.name)
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                for path, arcname in files:
+                    archive.write(path, arcname)
+        os.replace(tmp_path, output)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return output, len(files), output.stat().st_size
 
 

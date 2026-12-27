@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.pack_extension import build_zip
 
@@ -52,9 +53,66 @@ class PackExtensionTest(unittest.TestCase):
             self.build(manifest_version=1)
 
     def test_version(self):
-        for version in ("0.1-beta", "70000.0", "1.2.3.4.5"):
+        for version in ("0", "0.0", "01.2", "1.02", "0.1-beta", "70000.0", "1.2.3.4.5"):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 self.build(version=version)
+
+    def test_resource_allowlist(self):
+        self.create_file("options.html")
+        self.create_file("src/options.html")
+        for resource in ("options.html", "src/*.html"):
+            with self.subTest(resource=resource), self.assertRaises(ValueError):
+                self.build(options_page=resource)
+        self.build(web_accessible_resources=[{"resources": ["src/*.html"]}])
+        with self.assertRaises(ValueError):
+            self.build(web_accessible_resources=[{"resources": ["src/*.css"]}])
+
+    def test_atomic_replace(self):
+        output, _, _ = self.build()
+        output.write_bytes(b"previous")
+        with patch("scripts.pack_extension.os.replace", side_effect=OSError("failed")) as replace:
+            with self.assertRaisesRegex(OSError, "failed"):
+                self.build()
+            source, destination = replace.call_args.args
+            self.assertEqual(source.parent, output.parent)
+            self.assertEqual(source.suffix, ".tmp")
+            self.assertEqual(destination, output)
+        self.assertEqual(output.read_bytes(), b"previous")
+        self.assertFalse(list(output.parent.glob(".pack-*.tmp")))
+        self.build()
+        self.assertTrue(zipfile.is_zipfile(output))
+        self.assertFalse(list(output.parent.glob(".pack-*.tmp")))
+
+    def test_junction_rejection(self):
+        output, _, _ = self.build()
+        for blocked in (self.root / "src", self.root / "src/main.js", output.parent, output):
+            with self.subTest(path=blocked), patch.object(
+                Path, "is_junction", lambda path: path == blocked, create=True
+            ):
+                with self.assertRaises(ValueError):
+                    self.build()
+                with self.assertRaises(ValueError):
+                    build_zip(self.root, output)
+
+    def test_symlink_rejection(self):
+        output, _, _ = self.build()
+        target = self.root / "src/main.js"
+        link = self.root / "src/link.js"
+        try:
+            link.symlink_to(target)
+        except OSError as error:
+            if getattr(error, "winerror", None) in (5, 1314):
+                self.skipTest("Windows symlink permission unavailable")
+            raise
+        with self.assertRaises(ValueError):
+            self.build()
+        link.unlink()
+        output.unlink()
+        output.symlink_to(target)
+        with self.assertRaises(ValueError):
+            self.build()
+        with self.assertRaises(ValueError):
+            build_zip(self.root, output)
 
     def test_missing_file(self):
         with self.assertRaises(ValueError):
