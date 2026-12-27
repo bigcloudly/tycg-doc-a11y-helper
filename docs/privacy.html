@@ -25,13 +25,13 @@
   <h2>1. 開發者不蒐集、不回傳、不販售資料</h2>
   <p>本擴充功能不設有開發者後端伺服器。開發者<strong>不會蒐集、儲存、追蹤或販售</strong>任何公文內容、帳號憑證、個人識別資料或瀏覽紀錄。所有頁面解析、無障礙 HTML 轉換、PDF 合併（<code>pdf-lib</code>）與離線圖片文字辨識（<code>Tesseract.js</code>）皆於使用者本機瀏覽器內執行，且不載入任何遠端執行程式碼。</p>
 
-  <h2>2. 讀取與傳送資料之具體情境（皆由使用者主動觸發）</h2>
-  <p>為完成本擴充功能之單一核心用途（協助桃園市學校行政人員整理公文、發布無障礙校網公告、建立行程提醒與透過 Gmail 網頁寄送公文與附件），擴充功能僅於<strong>使用者主動點擊對應按鈕</strong>時存取或傳遞以下資料：</p>
+  <h2>2. 讀取與傳送資料之具體情境</h2>
+  <p>為完成本擴充功能之單一核心用途（協助桃園市學校行政人員整理公文、發布無障礙校網公告、建立行程提醒與透過 Gmail 網頁寄送公文與附件），除不附帶憑證的唯讀版本更新檢查外，以下資料存取或傳遞皆於<strong>使用者主動點擊對應按鈕</strong>時觸發：</p>
   <ul>
     <li><strong>桃園市公文系統（<code>odis.tycg.gov.tw</code>、<code>edms.tycg.gov.tw</code>）</strong>：讀取使用者當前開啟公文的文號、主旨、正文、批核紀錄與附件，用以產生無障礙 HTML、自動命名下載附件、合併本文與批核紀錄 PDF，以及輔助簽辦與批次歸檔。</li>
     <li><strong>使用者自行授權之學校網站（選用權限 <code>https://*/*</code>）</strong>：僅在使用者自行輸入學校網址、公告入口並主動同意瀏覽器授權後，沿用同一瀏覽器的登入狀態讀取該校公告標籤與可讀群組，並於使用者按「直接發佈公告」或「一鍵同步更新」時，將使用者確認之公告標題、HTML 內文、標籤／群組與勾選附件送至該學校網站。</li>
     <li><strong>Google 行事曆（<code>calendar.google.com</code>）</strong>：僅在使用者主動點擊「加入 Google 行事曆」並確認彈窗中的日期、時間、地點與活動說明後，將該筆活動欄位透過網址參數開啟 Google 行事曆新增活動頁，由使用者於 Google 頁面自行決定是否儲存。</li>
-    <li><strong>Gmail 網頁（<code>mail.google.com</code>）</strong>：僅在使用者主動點擊「寄送 Gmail」、於本機預覽視窗核對收件人、主旨、無障礙內文與附件（自動排除內部批核／公假合併檔）並同意授權後，才將上述內容與勾選附件帶入使用者瀏覽器開啟的 Gmail 撰寫視窗。寫入前會核對預期登入帳號／網域與附件容量上限，偵測到帳號不符、上傳異常或 Google Drive 轉連結提示即中止。預設停留在撰寫畫面，由使用者確認傳送。使用者亦可自行切換至自動寄送模式，通過安全防呆檢核後才會自動寄出。</li>
+    <li><strong>Gmail 網頁（<code>mail.google.com</code>）</strong>：<strong>帶入撰寫視窗</strong>。僅在使用者主動點擊「寄送 Gmail」、於本機預覽視窗核對收件人、主旨、無障礙內文與附件（自動排除內部批核／公假合併檔）並同意授權後，才將上述內容與勾選附件帶入使用者瀏覽器開啟的 Gmail 撰寫視窗。寫入前會核對預期登入帳號／網域與附件容量上限，偵測到帳號不符、上傳異常或 Google Drive 轉連結提示即中止。<br><strong>自動儲存草稿</strong>。一旦內容或附件帶入 Gmail 撰寫視窗，Gmail 會於背景自動儲存雲端草稿。即使使用者未按下「傳送」，或因上傳異常或偵測到 Google Drive 轉連結提示而中止，已填入的公文內容或已上傳的附件仍可能留存於使用者的 Gmail 草稿匣中，須由使用者自行於 Gmail 刪除。<br><strong>寄出郵件</strong>。預設停留在撰寫畫面，由使用者確認傳送。使用者亦可自行切換至自動寄送模式，通過安全防呆檢核後才會自動寄出。</li>
     <li><strong>Monica AI 輔助（<code>monica.im</code>）</strong>：僅在使用者主動點擊「開 Monica 處理」時，擷取目前公文正文（排除正副本與簽核資訊）暫存於本機工作階段（<code>chrome.storage.session</code>）並開啟 <code>monica.im</code> 分頁協助帶入，由使用者自行決定是否送出處理。</li>
     <li><strong>選配本機轉檔助手（<code>http://127.0.0.1:17630</code>）</strong>：僅在使用者自行安裝並啟動本機助手時，於同一台電腦的本機迴圈位址傳輸檔案路徑或檔案內容，以執行 Office 轉 ODF／PDF 與 Windows 內建 OCR；資料不離開使用者電腦。未安裝本機助手時，核心功能仍可透過瀏覽器原生 API 與內建離線元件獨立運作。</li>
     <li><strong>版本更新檢查（<code>sites.google.com</code>）</strong>：僅以不附帶憑證（<code>credentials: 'omit'</code>）方式讀取公開版本頁以比對版本號，不傳送任何使用者或公文資料。</li>
@@ -46,8 +46,8 @@
 
   <h2>4. 資料儲存方式與位置</h2>
   <ul>
-    <li><strong>Chrome 設定檔同步儲存（<code>chrome.storage.sync</code>）</strong>：保存一般功能偏好（如預設下載資料夾名稱、HTML 檔名後綴、附件前綴、覆寫／詢問存檔設定、本機助手位址、面板按鈕顯示開關與簽辦偏好）。若使用者啟用 Chrome 同步功能，此類偏好會隨使用者自己的 Chrome 帳號同步，<strong>不包含公文內文、附件或收件名單</strong>。另保存 Gmail 帳號索引、預期寄件帳號／網域與寄送模式偏好。</li>
-    <li><strong>本機裝置儲存（<code>chrome.storage.local</code> 與 <code>IndexedDB</code>）</strong>：僅存放於當前電腦瀏覽器，保存使用者填寫的學校網址與公告入口、常用標籤／群組組合、上次勾選項目、常用擬辦用語、公文存檔根目錄路徑與瀏覽器原生資料夾存取控點（<code>FileSystemDirectoryHandle</code>）。其中 <code>chrome.storage.local</code> 另保存使用者自行於本機設定或匯入的常用收件名單（JSON），程式碼不含任何預設個資。</li>
+    <li><strong>Chrome 設定檔同步儲存（<code>chrome.storage.sync</code>）</strong>：保存一般功能偏好（如預設下載資料夾名稱、HTML 檔名後綴、附件前綴、覆寫／詢問存檔設定、本機助手位址、面板按鈕顯示開關與簽辦偏好）。若使用者啟用 Chrome 同步功能，此類偏好會隨使用者自己的 Chrome 帳號同步，<strong>不包含公文內文、附件、Gmail 帳號或收件名單</strong>。</li>
+    <li><strong>本機裝置儲存（<code>chrome.storage.local</code> 與 <code>IndexedDB</code>）</strong>：僅存放於當前電腦瀏覽器，保存使用者填寫的學校網址與公告入口、常用標籤／群組組合、上次勾選項目、常用擬辦用語、公文存檔根目錄路徑與瀏覽器原生資料夾存取控點（<code>FileSystemDirectoryHandle</code>）。其中 <code>chrome.storage.local</code> 另保存使用者自行設定或匯入的 Gmail 常用收件名單（JSON，程式碼不含任何預設個資），以及 Gmail 帳號索引、預期寄件帳號／網域、附件容量上限與寄送模式偏好。這些 Gmail 資料與設定僅存於本機裝置，不隨 Chrome 帳號同步。</li>
     <li><strong>暫時性工作階段儲存（<code>chrome.storage.session</code>）</strong>：僅暫存單次操作中的批次歸檔進度或 Monica 待帶入正文，關閉瀏覽器即自動清除。</li>
   </ul>
   <p>使用者可隨時於擴充功能選項頁重設，或於瀏覽器移除本擴充功能以清除所有已儲存之設定。</p>
