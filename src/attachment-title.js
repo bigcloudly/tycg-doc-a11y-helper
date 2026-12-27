@@ -252,12 +252,27 @@
   function parseCMap(text, budget) {
     if (budget.cmapSteps > 100000) return new Map();
     const map = new Map();
-    for (const block of text.matchAll(/beginbf(char|range)\b([\s\S]*?)endbf\1\b/g)) {
-      const range = block[1] === 'range';
+    let offset = 0;
+    while (offset < text.length) {
+      const begin = text.indexOf('beginbf', offset);
+      if (begin < 0) break;
+      offset = begin + 'beginbf'.length;
+      const type = /^(char|range)\b/.exec(text.slice(offset, offset + 6));
+      if (!type) continue;
+      const range = type[1] === 'range';
+      const marker = 'endbf' + type[1];
+      const start = offset + type[1].length;
+      let end = text.indexOf(marker, start);
+      while (end >= 0 && /\w/.test(text[end + marker.length] || '')) {
+        end = text.indexOf(marker, end + marker.length);
+      }
+      if (end < 0) break;
+      const block = text.slice(start, end);
+      offset = end + marker.length;
       const entries = range
         ? /<([\da-f]+)>\s*<([\da-f]+)>\s*(?:<([\da-f]+)>|\[([^\]]*)\])/gi
         : /<([\da-f]+)>\s*<([\da-f]+)>/gi;
-      for (const entry of block[2].matchAll(entries)) {
+      for (const entry of block.matchAll(entries)) {
         const start = parseInt(entry[1], 16);
         const end = range ? parseInt(entry[2], 16) : start;
         const base = entry[range ? 3 : 2];
@@ -304,7 +319,7 @@
     let inside = false;
     let arrayDepth = 0;
     let fontName = '';
-    const delimiter = /[\s\0()[\]<>/%'"]/;
+    const delimiter = /[\s\0()[\]<>/{}%]/;
     let i = 0;
     while (i < stream.length && lines.length < 100) {
       const ch = stream[i++];

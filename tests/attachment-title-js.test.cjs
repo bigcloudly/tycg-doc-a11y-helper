@@ -81,6 +81,10 @@ test('extracts ODT title in pure JS without Python', async () => {
 });
 
 test('繁中 PDF 依字型的 ToUnicode 解碼壓縮 CMap 與 TJ 陣列', async () => {
+  for (const font of ['F1', "F'1", 'F"1']) await checkFont(font);
+});
+
+async function checkFont(font) {
   const { deflateSync } = require('node:zlib');
   const stream = (id, text) => {
     const data = deflateSync(text);
@@ -90,16 +94,16 @@ test('繁中 PDF 依字型的 ToUnicode 解碼壓縮 CMap 與 TJ 陣列', async 
     ]);
   };
   const pdf = Buffer.concat([
-    Buffer.from('%PDF-1.7\n1 0 obj\n<< /Font << /F1 2 0 R /F2 3 0 R >> >>\nendobj\n' +
+    Buffer.from('%PDF-1.7\n1 0 obj\n<< /Font << /' + font + ' 2 0 R /F2 3 0 R >> >>\nendobj\n' +
       '2 0 obj\n<< /Subtype /Type0 /ToUnicode 5 0 R >>\nendobj\n' +
       '3 0 obj\n<< /Subtype /Type0 /ToUnicode 6 0 R >>\nendobj\n'),
-    stream(4, 'BT /F1 16 Tf <00010002> Tj /F2 16 Tf [<0001> -30 <0002> <0003> <0004>] TJ ET'),
+    stream(4, 'BT /' + font + ' 16 Tf <00010002> Tj /F2 16 Tf [<0001> -30 <0002> <0003> <0004>] TJ ET'),
     stream(5, '2 beginbfchar\n<0001> <6843>\n<0002> <5712>\nendbfchar'),
     stream(6, '2 beginbfrange\n<0001> <0002> [<7814> <7FD2>]\n<0003> <0003> <7C21>\nendbfrange\n' +
       '1 beginbfchar\n<0004> <7AE0>\nendbfchar')
   ]);
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '桃園研習簡章');
-});
+}
 
 test('PDF 支援 UTF-16BE BOM，無文字的掃描檔保留空標題', async () => {
   const pdf = content => Buffer.from('%PDF-1.4\n<<>>stream\n' + content + '\nendstream');
@@ -111,6 +115,7 @@ test('PDF 重複 CMap 範圍與未閉合字串在兩秒內結束', { timeout: 20
   const started = performance.now();
   const stream = text => '<<>>stream\n' + text + '\nendstream\n';
   const read = text => api.extractAttachmentTitleFromBytes(Buffer.from('%PDF-1.7\n' + text));
+  assert.equal(await read(stream('beginbfchar '.repeat(100000))), '');
   const ranges = '<0000> <FFFE> <0000>\n'.repeat(20000);
   const cmap = stream('20000 beginbfrange\n' + ranges + 'endbfrange');
   assert.equal(await read(cmap + stream('BT <0001> Tj ET')), '');
