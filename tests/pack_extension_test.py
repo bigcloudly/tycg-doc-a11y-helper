@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts.pack_extension import build_zip, collect_package_files
+from scripts.pack_extension import _validate_resource, build_zip, collect_package_files
 
 
 class PackExtensionTest(unittest.TestCase):
@@ -97,6 +97,26 @@ class PackExtensionTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     build_zip(self.root, output)
                 self.assertEqual(output.read_bytes(), b"not a zip")
+
+    def test_backslash_resource(self):
+        for resource in (r"src\main.js", r"src\*.js"):
+            with self.subTest(resource=resource):
+                with self.assertRaisesRegex(ValueError, "Unsafe resource"):
+                    _validate_resource(resource, {"src/main.js"}, allow_wildcard=True)
+
+    def test_non_package_zip_preserves_file(self):
+        package, _, _ = self.build()
+        prepended = self.root / "prepended.zip"
+        prepended.write_bytes(b"prefix" + package.read_bytes())
+        ordinary = self.root / "ordinary.zip"
+        with zipfile.ZipFile(ordinary, "w") as archive:
+            archive.writestr("data.txt", "original")
+        for output in (prepended, ordinary):
+            with self.subTest(output=output):
+                before = output.read_bytes()
+                with self.assertRaisesRegex(ValueError, "Refusing to overwrite"):
+                    build_zip(self.root, output)
+                self.assertEqual(output.read_bytes(), before)
 
     def test_backslash_filename(self):
         name = r"..\secret.js"

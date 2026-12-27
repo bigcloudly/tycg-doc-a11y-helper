@@ -49,15 +49,14 @@ def _validate_resource(resource, names, allow_wildcard=False):
     if not isinstance(resource, str) or not resource:
         raise ValueError("Invalid resource path")
     windows = PureWindowsPath(resource)
-    if windows.anchor or ".." in windows.parts:
+    if "\\" in resource or windows.anchor or ".." in windows.parts:
         raise ValueError(f"Unsafe resource: {resource}")
-    relative = resource.replace("\\", "/")
-    if "*" in relative:
+    if "*" in resource:
         if allow_wildcard:
-            pattern = re.escape(relative).replace(r"\*", ".*")
+            pattern = re.escape(resource).replace(r"\*", ".*")
             if any(re.fullmatch(pattern, name) for name in names):
                 return
-    elif relative in names:
+    elif resource in names:
         return
     raise ValueError(f"Invalid or missing resource: {resource}")
 
@@ -152,6 +151,17 @@ def build_zip(root_dir, output_path=None):
     return _build_zip(root_dir, output_path)[:3]
 
 
+def _is_existing_package_zip(path):
+    with path.open("rb") as stream:
+        if stream.read(4) not in (b"PK\x03\x04", b"PK\x05\x06"):
+            return False
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return "manifest.json" in archive.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
 def _build_zip(root_dir, output_path):
     root = Path(root_dir).resolve()
     files = collect_package_files(root)
@@ -162,7 +172,7 @@ def _build_zip(root_dir, output_path):
         raise ValueError("Output path must end with .zip")
     for path in (*reversed(output.parents), output):
         _reject_link(path)
-    if output.exists() and not (output.is_file() and zipfile.is_zipfile(output)):
+    if output.exists() and not (output.is_file() and _is_existing_package_zip(output)):
         raise ValueError("Refusing to overwrite non-zip file")
     resolved = output.resolve()
     if output_path is None:
