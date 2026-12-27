@@ -465,17 +465,20 @@
   function composeButton(page) {
     const selector = '[gh="cm"], .T-I.T-I-KE.L3, button, [role="button"]';
     const label = /^(?:撰寫|寫信|Compose)(?:\s*[(（]c[)）])?$/i;
-    const matches = [...page.querySelectorAll(selector)].filter(node => {
+    const eligible = node => {
       if (!visible(node) || node.disabled ||
           node.closest('[disabled], [aria-disabled="true"], [role="dialog"], [role="menu"], [role="main"], [contenteditable="true"]')) return false;
-      const aria = node.getAttribute('aria-label')?.trim();
-      if (aria) return label.test(aria);
-      const text = (node.innerText || node.textContent || '').trim();
-      if (text) return label.test(text);
-      const tooltip = node.getAttribute('data-tooltip')?.trim();
-      if (tooltip) return label.test(tooltip);
-      return node.getAttribute('gh') === 'cm' || node.matches('.T-I.T-I-KE.L3');
-    });
+      return true;
+    };
+    const matches = [...page.querySelectorAll('[gh="cm"], .T-I.T-I-KE.L3')].filter(eligible);
+    if (!matches.length) {
+      for (const node of page.querySelectorAll('button, [role="button"]')) {
+        if (!eligible(node) || !node.closest('[role="navigation"], nav, .aeN, .aic, .z0')) continue;
+        const aria = node.getAttribute('aria-label')?.trim();
+        const text = (node.innerText || node.textContent || '').trim();
+        if (label.test(aria || text || node.getAttribute('data-tooltip')?.trim())) matches.push(node);
+      }
+    }
     if (matches.length > 1) throw new Error('偵測到多個 Gmail 撰寫按鈕，請確認頁面。');
     return matches[0];
   }

@@ -627,7 +627,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     if (scenario === 'new-tab') subjects.splice(0, 1, subject);
     let waitingForButton = false;
     const composeControl = {
-      closest: () => null, getClientRects: () => [1],
+      closest: selector => selector.includes('[role="navigation"]') ? {} : null, getClientRects: () => [1],
       textContent: scenario === '撰寫' ? scenario : '',
       getAttribute: key => key === 'aria-label' && modern && scenario !== '撰寫' ? scenario :
         key === 'gh' && !modern ? 'cm' : null,
@@ -652,7 +652,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           waitingForButton = true;
           return [];
         }
-        if (selector.includes('[gh="cm"]')) return [
+        if (selector.includes('[gh="cm"]')) return modern || scenario === 'no-compose' ? [] : [composeControl];
+        if (selector === 'button, [role="button"]') return [
+          { ...decoy, textContent: '撰寫', getAttribute: () => null, closest: () => null },
+          { ...decoy, textContent: '撰寫', getAttribute: () => null,
+            closest: selector => selector.includes('[role="main"]') ? {} : null },
           { ...decoy, getClientRects: () => [] }, { ...decoy, disabled: true },
           { ...decoy, textContent: 'Compose settings', getAttribute: () => null },
           ...(scenario === 'no-compose' ? [] : [composeControl])
@@ -705,7 +709,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       removeEventListener: name => listeners.delete(name)
     };
     const button = {
-      getAttribute: () => 'Send (Ctrl+Enter)', closest: () => null, getClientRects: () => [1],
+      getAttribute: () => 'Send (Ctrl+Enter)', closest: selector => selector.includes('[role="navigation"]') ? {} : null, getClientRects: () => [1],
       contains: target => target === button,
       click() {
         clicks++;
