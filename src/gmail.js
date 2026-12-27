@@ -300,6 +300,7 @@ function applyDraftMessage(next, reopen, nextVersion) {
   reopen = reopen &&
     draft?.documentNo === next.documentNo && draft?.title === next.title;
   draft = next;
+  titleCache = new WeakMap();
   currentDraftVersion = nextVersion;
   archive = { files: [], folder: '', sourceKey: '' };
   $('archive-files').replaceChildren();
@@ -402,7 +403,7 @@ function renderFiles(result) {
   refreshAttachmentNames();
 }
 
-const titleCache = new WeakMap();
+let titleCache = new WeakMap();
 let previewVersion = 0;
 let previewNames;
 
@@ -415,23 +416,32 @@ async function refreshAttachmentNames() {
   const originals = [...(archive.captions?.keys() || [])];
   const files = [...originals.filter(file => selected.includes(file.name)), ...manual];
   const titles = new Map();
+  let failed = false;
+  const cache = titleCache;
   for (const file of files) {
     if (version !== previewVersion) return;
     if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb) || !GmailHelper.canIdentifyTitle(file.name)) {
       titles.set(file, '');
       continue;
     }
-    if (!titleCache.has(file)) {
+    if (!cache.has(file)) {
       const identify = async () => {
-        const source = archive.captions?.has(file) ? await readArchiveFile(file, archive.folder) : file;
-        return GmailHelper.attachmentTitle(source);
+        const archived = archive.captions?.has(file);
+        const source = archived ? await readArchiveFile(file, archive.folder) : file;
+        return GmailHelper.attachmentTitle(source, archived ? draft : undefined);
       };
-      titleCache.set(file, identify().catch(() => ''));
+      cache.set(file, identify());
     }
-    titles.set(file, await titleCache.get(file));
+    try {
+      titles.set(file, await cache.get(file));
+    } catch {
+      cache.delete(file);
+      failed = true;
+    }
   }
   if (version !== previewVersion) return;
   try {
+    if (failed) status.textContent = '部分附件讀取或標題辨識失敗，請重新掃描。';
     const names = GmailHelper.attachmentNames(files, files.map(file => titles.get(file)));
     previewNames = new Map(files.map((file, index) => [file, names[index]]));
     for (const [file, { caption, suffix }] of archive.captions || []) {
@@ -688,8 +698,8 @@ $('compose').onclick = async () => {
     }
     if (attachments.length) {
       const titles = [];
-      for (const item of attachments) {
-        titles.push(await GmailHelper.attachmentTitle(item));
+      for (const [index, item] of attachments.entries()) {
+        titles.push(await GmailHelper.attachmentTitle(item, index < files.length ? draft : undefined));
         checkDraft();
       }
       const outgoing = GmailHelper.attachmentNames(attachments, titles);

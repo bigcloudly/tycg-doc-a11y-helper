@@ -4,6 +4,8 @@
   const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"], ' +
     'input[aria-label*="Bcc" i], input[aria-label*="密件副本"], textarea[aria-label*="Bcc" i], textarea[aria-label*="密件副本"], ' +
     'textarea[aria-label*="Cc" i], textarea[aria-label*="副本"], textarea[aria-label*="To" i], textarea[aria-label*="收件者"]';
+  const signatureSelector = '.gmail_signature, [data-smartmail="gmail_signature"]';
+  const toggleSelector = 'button, [role="button"]';
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
@@ -36,29 +38,39 @@
       copy.test(node.getAttribute(key) || ''));
   }
 
+  function labelText(node) {
+    if (!node || node.closest(toggleSelector)) return '';
+    const label = node.cloneNode(true);
+    for (const child of label.querySelectorAll(toggleSelector + ', ' + chipSelector)) child.remove();
+    return label.textContent;
+  }
+
   function hasCopyField(row) {
-    const labels = 'label, [role="rowheader"], td, [role="button"], button';
+    const labels = 'label, [role="rowheader"], td';
     const fields = '[name], [aria-label], [data-recipient-type], [title]';
     return [row, ...row.querySelectorAll(fields + ', ' + labels)]
-      .some(node => hasCopyAttribute(node) ||
-        (node.matches(labels) && !node.closest(chipSelector) &&
-          !node.querySelector(chipSelector) && copy.test(node.textContent)));
+      .some(node => !node.closest?.(toggleSelector) &&
+        (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))));
   }
 
   function toField(box) {
     const fields = [];
     for (const input of box.querySelectorAll(recipientSelector)) {
-      let row = input.closest(rowSelector) || input.parentElement;
-      if (!row || row === box || hasCopyField(row)) continue;
+      const row = input.closest(rowSelector) || input.parentElement;
+      if (!row || row === box || input.type === 'hidden' || input.disabled ||
+          input.readOnly || (input.getClientRects && !visible(input)) || hasCopyField(row)) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
-      const label = row.querySelector('label, [role="rowheader"], td:first-child')?.textContent || '';
+      const label = labelText(row.querySelector('label, [role="rowheader"], td:first-child'));
       const description = [...labels, label].join(' ');
-      if (/bcc|cc|\bfrom\b|副本|寄件者/i.test(description)) continue;
-      if (!/收件者|\bto\b/i.test(description)) continue;
-      fields.push({ input, row });
+      if (copy.test(description) || /\bfrom\b|寄件者/i.test(description)) continue;
+      fields.push({ input, row, labeled: /收件者|\bto\b/i.test(description) });
     }
-    return fields.find(({ input }) => input.matches('input[peoplekit-id]')) || fields[0];
+    const labeled = fields.filter(field => field.labeled);
+    if (!labeled.length) {
+      return fields.length === 1 && fields[0].input.matches('input[peoplekit-id]') ? fields[0] : undefined;
+    }
+    return labeled.find(({ input }) => input.matches('input[peoplekit-id]')) || labeled[0];
   }
 
   function rejectCopyChip(chip, box) {
@@ -82,7 +94,9 @@
 
   function bodyContent(body) {
     const copy = body.cloneNode(true);
-    for (const signature of copy.querySelectorAll('.gmail_signature')) signature.remove();
+    if (copy.querySelector(signatureSelector)) {
+      for (const node of copy.querySelectorAll(signatureSelector + ', .gmail_signature_prefix')) node.remove();
+    }
     return copy;
   }
 
@@ -148,7 +162,7 @@
     const prompt = /超過\s*25\s*MB|exceeds?\s+(?:the\s+)?25\s*MB|透過\s*Google\s*雲端硬碟傳送|改用\s*Google\s*雲端硬碟|以\s*Google\s*雲端硬碟連結傳送|sent\s+via\s+Google\s+Drive|send\s+(?:it\s+)?via\s+Google\s+Drive|Google\s*雲端硬碟.*(?:需要存取權|共用|權限)|(?:需要存取權|共用檔案|開啟連結共用).*Google\s*雲端硬碟|Google\s*Drive.*(?:Share\s+with|Anyone\s+with\s+the\s+link|need\s+access|access\s+permission)|(?:Share\s+with|Anyone\s+with\s+the\s+link).*Google\s*Drive/i;
     const dialogs = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const notices = box.querySelectorAll('[role="alert"], [role="status"], [aria-live], .aT, .vI, .dL, .aQA');
-    const excluded = [bodySelector, subjectSelector, '.gmail_signature', fileSelector, chipSelector].join(', ');
+    const excluded = [bodySelector, subjectSelector, signatureSelector, fileSelector, chipSelector].join(', ');
     const hasPrompt = [...notices].some(notice => {
       if (notice === body || body.contains(notice) || notice.closest(excluded)) return false;
       const copy = notice.cloneNode(true);
@@ -347,14 +361,28 @@
       return toField(box);
     };
     const missingTo = '找不到 Gmail 收件人欄位。';
-    const initial = await waitFor(findTo, missingTo);
+    let expanded = false;
+    const initial = await waitFor(() => {
+      const target = findTo();
+      if (target || expanded) return target;
+      const controls = [...box.querySelectorAll('label, [role="button"], [role="rowheader"], [aria-label]')]
+        .filter(node => /^(?:收件者|To)[:：]?$/i.test((node.getAttribute('aria-label') || node.textContent).trim()) &&
+          !node.matches('input, textarea') && visible(node));
+      if (controls.length === 1) {
+        expanded = true;
+        controls[0].click();
+      }
+      return null;
+    }, missingTo);
+    const recipientChips = () => [...box.querySelectorAll(chipSelector)].filter(chip =>
+      !body.contains(chip) && !chip.closest('[data-recipient-type="from"], [name="from"]'));
     const hasResidue = pending => [...box.querySelectorAll('input, textarea')].some(input =>
       input !== subject && input !== pending && !['hidden', 'file'].includes(input.type) &&
       input.name !== 'from' && input.getAttribute('data-recipient-type') !== 'from' && input.value);
     if (subject.value || initial.input.value || hasBodyContent(body) || box.querySelector(attachmentSelector) ||
         box.querySelector('input[name="attach"]')?.files?.length ||
         hasResidue() ||
-        [...box.querySelectorAll(chipSelector)].some(chip => !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'))) {
+        recipientChips().length) {
       throw new Error('撰寫視窗已有草稿，請重新帶入。');
     }
     const expected = new Set();
@@ -364,8 +392,7 @@
       checkTarget();
       const target = toField(box);
       const actual = target ? toAddresses(target.row) : [];
-      const chips = [...box.querySelectorAll(chipSelector)].filter(chip =>
-        !chip.closest('[data-recipient-type="from"], [name="from"], .gmail_signature'));
+      const chips = recipientChips();
       for (const chip of chips) rejectCopyChip(chip, box);
       if (chips.length !== actual.length || actual.length > expected.size ||
           new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
@@ -409,7 +436,7 @@
     await ensureActive();
     body.focus();
     checkDraftState();
-    const signature = body.querySelector('.gmail_signature');
+    const signature = body.querySelector(signatureSelector);
     if (signature) body.prepend(template.content);
     else body.replaceChildren(template.content);
     writtenBodyHtml = body.innerHTML;

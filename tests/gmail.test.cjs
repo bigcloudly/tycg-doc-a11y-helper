@@ -467,7 +467,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   });
   globalThis.document = { createElement: template };
   for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
-    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
@@ -487,13 +487,23 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
     });
     const chips = [];
+    let expanded = scenario !== 'collapsed';
     const events = [];
     const field = () => ({ value: '', focus() {}, blur() {}, dispatchEvent(event) { events.push(event.type); } });
     const row = { contains: node => chips.includes(node), matches: () => false, querySelector: () => null, querySelectorAll: selector => selector.includes('[email]') ? chips : [], getAttribute: () => 'To' };
+    if (scenario === 'peoplekit') {
+      row.tagName = 'TR';
+      const buttons = ['副本', '密件副本'].map(textContent => ({
+        textContent, getAttribute: key => key === 'aria-label' ? textContent : key === 'role' ? 'button' : null,
+        closest: selector => selector.includes('button') ? true : null
+      }));
+      row.getAttribute = () => null;
+      row.querySelectorAll = selector => selector.includes('[email]') ? chips : [...chips, ...buttons];
+    }
     if (scenario === 'shared-label') {
       const label = {
         textContent: '密件副本', getAttribute: () => null, matches: () => true,
-        closest: () => null, querySelector: () => null
+        closest: () => null, cloneNode() { return { ...this, querySelectorAll: () => [] }; }
       };
       row.querySelectorAll = selector => {
         checks++;
@@ -508,6 +518,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       };
     }
     const recipient = { ...field(), querySelectorAll: () => [], isConnected: true, closest: () => row, getAttribute: () => 'To', matches: () => true };
+    if (scenario === 'peoplekit') {
+      recipient.getAttribute = key => key === 'aria-label' ? '收件者' : key === 'peoplekit-id' ? 'to' : null;
+      recipient.closest = selector => selector.includes('tr') ? row : null;
+      recipient.matches = selector => selector === 'input[peoplekit-id]';
+    }
     const cc = { ...recipient, getAttribute: () => 'Cc' };
     const bcc = { ...recipient, getAttribute: () => '密件副本' };
     const unnamed = { ...field(), getAttribute: () => null };
@@ -529,7 +544,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     };
     const body = field();
     Object.defineProperty(body, 'innerHTML', { get() {
-      const signed = '<div class="gmail_signature">' + signature.innerHTML + '</div>';
+      const marker = scenario === 'peoplekit' ? 'data-smartmail="gmail_signature"' : 'class="gmail_signature"';
+      const signed = '<div ' + marker + '>' + signature.innerHTML + '</div>';
       return signature.moved ? signed + body.textContent : body.textContent + link.href + signed;
     } });
     body.links = [link];
@@ -537,10 +553,23 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       innerHTML: scenario === 'rewrite' ? body.textContent : body.textContent && '<a href="' + link.href + '">' + body.textContent + '</a>',
       textContent: scenario === 'body' ? '舊內容' : body.textContent || '', querySelectorAll: () => [], querySelector: () => null
     });
+    if (scenario === 'peoplekit') {
+      body.cloneNode = () => {
+        const copy = {
+          textContent: (body.textContent || '') + '-- 簽名',
+          querySelector: selector => selector.includes('data-smartmail="gmail_signature"') ? signature : null,
+          querySelectorAll: selector => selector.includes('data-smartmail="gmail_signature"') ? [
+            { remove: () => { copy.textContent = copy.textContent.replace('簽名', ''); } },
+            { remove: () => { if (selector.includes('.gmail_signature_prefix')) copy.textContent = copy.textContent.replace('-- ', ''); } }
+          ] : []
+        };
+        return copy;
+      };
+    }
     body.querySelectorAll = selector => selector === 'a[href]' ? body.links :
       selector === '.gmail_signature' ? [signature] : [];
     body.contains = node => node === link;
-    body.querySelector = () => signature;
+    body.querySelector = selector => scenario !== 'peoplekit' || selector.includes('data-smartmail="gmail_signature"') ? signature : null;
     body.prepend = content => { body.textContent = driveText ? 'Google Drive link' : content.textContent; };
     body.dispatchEvent = event => {
       events.push(event.type);
@@ -603,7 +632,14 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           }
           return [link];
         }
-        if (selector.includes('peoplekit')) return [cc, bcc, recipient];
+        if (selector.includes('peoplekit')) {
+          if (!expanded) return [];
+          return scenario === 'peoplekit' ? [recipient] : [cc, bcc, recipient];
+        }
+        if (selector.startsWith('label,') && !expanded) return [{
+          textContent: '收件者', getAttribute: () => null, matches: () => false,
+          getClientRects: () => [1], click: () => { expanded = true; }
+        }];
         if (selector.includes('移除附件')) return !attached.length || ['timeout', 'no-button'].includes(scenario) ? [] : [remove];
         if (selector.includes('data-filename') && !['missing', 'timeout'].includes(scenario) && attached.length) {
           checks++;
@@ -906,7 +942,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     assert.equal(cc.value, '');
     assert.equal(bcc.value, '');
     if (['body', 'existing'].includes(scenario)) continue;
-    assert.equal(body.querySelector('.gmail_signature'), signature);
+    assert.equal(body.querySelector(scenario === 'peoplekit' ? '[data-smartmail="gmail_signature"]' : '.gmail_signature'), signature);
     assert.equal(previous.value, '舊草稿');
     assert.equal(subject.value, '範例');
     assert.equal(body.textContent, driveText ? 'Google Drive link' : '內文');
@@ -1557,8 +1593,11 @@ test('Gmail Phase 2 normalization, account URLs and attachment gates', () => {
 test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒及去重', async () => {
   const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
   const pdf = Buffer.from('%PDF-1.4\n<<>>stream\nBT (研習/活動?簡章) Tj ET\nendstream');
+  const cjk = Buffer.from('%PDF-1.4\n<<>>stream\n1 beginbfrange\n<0001> <0004> [<7814><7FD2><7C21><7AE0>]\nendbfrange\nendstream\n' +
+    '<<>>stream\nBT <0001000200030004> Tj ET\nendstream');
   const files = ['sample_ATTACH1.pdf', 'sample_ATTACH2.pdf', 'sample_ATTACH3.pdf']
     .map(name => ({ name, size: pdf.length }));
+  files[0].size = cjk.length;
   const manual = new File([pdf], '手選.PDF');
   const captions = new Map(files.map(file => [file, { caption: {}, suffix: '' }]));
   const internal = { name: '內部批核.pdf', size: pdf.length };
@@ -1571,21 +1610,46 @@ test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒
   };
   const context = vm.createContext({
     GmailHelper: helper, maxAttachmentMb: 25, archive: { files, captions }, status: {},
+    draft: { attachmentCount: 3, sourceText: '附件：研習報名表（sample_ATTACH3.pdf）' },
     $: id => elements[id], document: { createElement: () => ({}) }, updateSummary() {},
     checked: () => files.map(file => file.name),
     readArchiveFile: async file => {
       reads.push(file);
-      return { ...file, base64: file === files[2] ? 'YWJj' : pdf.toString('base64') };
+      const bytes = file === files[0] ? cjk : file === files[2] ? Buffer.alloc(file.size) : pdf;
+      return { ...file, base64: bytes.toString('base64') };
     }
   });
-  vm.runInContext(source.slice(source.indexOf('const titleCache'), source.indexOf('async function sendComposeChunks')), context);
+  vm.runInContext(source.slice(source.indexOf('let titleCache'), source.indexOf('async function sendComposeChunks')), context);
   await context.refreshAttachmentNames();
   assert.deepEqual([...captions.values()].map(item => item.caption.textContent),
-    ['研習_活動_簡章.pdf', '研習_活動_簡章_2.pdf', 'sample_ATTACH3.pdf', internal.name]);
+    ['研習簡章.pdf', '研習_活動_簡章.pdf', '研習報名表.pdf', internal.name]);
   assert.deepEqual(reads, files);
-  assert.deepEqual(names, ['研習_活動_簡章_3.PDF']);
+  const scanned = { ...files[2], base64: Buffer.alloc(files[2].size).toString('base64') };
+  assert.equal(await helper.attachmentTitle(scanned, context.draft), '研習報名表');
+  assert.equal(await helper.attachmentTitle(scanned), '');
+  assert.equal(helper.documentAttachmentTitle(files[1].name, {
+    attachmentCount: 2, sourceText: '附件：研習簡章（sample_ATTACH1.pdf）、報名表單（sample_ATTACH2.pdf）'
+  }), '報名表單');
+  assert.equal(helper.documentAttachmentTitle(files[0].name, {
+    attachmentCount: 2, html: '<p>附件１：研習簡章</p><p>附件２：報名表</p>'
+  }), '研習簡章');
+  assert.equal(helper.documentAttachmentTitle(files[0].name, {
+    attachmentCount: 1, sourceText: '說明：研習報名表如附件。'
+  }), '研習報名表');
+  assert.equal(helper.documentAttachmentTitle(files[0].name, {
+    attachmentCount: 2, sourceText: '說明：研習報名表如附件。'
+  }), '');
+  assert.deepEqual(names, ['研習_活動_簡章_2.PDF']);
   assert.equal(files[0].name, 'sample_ATTACH1.pdf');
   assert.equal(manual.name, '手選.PDF');
+  const readFile = context.readArchiveFile;
+  context.readArchiveFile = async () => { throw new Error('讀取失敗'); };
+  vm.runInContext('titleCache = new WeakMap()', context);
+  await context.refreshAttachmentNames();
+  assert.match(context.status.textContent, /讀取或標題辨識失敗/);
+  context.readArchiveFile = readFile;
+  await context.refreshAttachmentNames();
+  assert.equal(captions.get(files[0]).caption.textContent, '研習簡章.pdf');
   assert.deepEqual(helper.attachmentNames(files.slice(0, 1), ['../研習\\活動:*?簡章']), ['__研習_活動___簡章.pdf']);
   assert.throws(() => helper.attachmentNames([{ name: '../bad.pdf' }], ['研習簡章']), /檔名不安全/);
 });

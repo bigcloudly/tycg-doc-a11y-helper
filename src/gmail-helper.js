@@ -112,17 +112,48 @@ var GmailHelper = (() => {
     return /\.(?:pdf|docx|xlsx|odt|ods|pptx|txt)$/i.test(name);
   }
 
-  async function attachmentTitle(file) {
+  async function attachmentTitle(file, draft) {
     if (!canIdentifyTitle(file.name)) return '';
-    try {
-      const extractor = typeof module !== 'undefined' && module.exports
-        ? require('./attachment-title.js') : QingxiAttachmentTitle;
-      const bytes = file.base64 === undefined ? new Uint8Array(await file.arrayBuffer())
-        : Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
-      return await extractor.extractAttachmentTitleFromBytes(bytes, file.name);
-    } catch {
-      return '';
+    const extractor = typeof module !== 'undefined' && module.exports
+      ? require('./attachment-title.js') : QingxiAttachmentTitle;
+    const bytes = file.base64 === undefined ? new Uint8Array(await file.arrayBuffer())
+      : Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
+    const title = await extractor.extractAttachmentTitleFromBytes(bytes, file.name);
+    return title || documentAttachmentTitle(file.name, draft);
+  }
+
+  function documentAttachmentTitle(name, draft) {
+    const number = name.match(/(?:^|_)(?:ATTACH|附件)(\d+)\.pdf$/i);
+    if (!number || !draft || !Number.isSafeInteger(draft.attachmentCount) ||
+        Number(number[1]) < 1 || Number(number[1]) > draft.attachmentCount) return '';
+    const text = typeof draft.sourceText === 'string' ? draft.sourceText : '';
+    const body = text.trim() || (draft.html || '').replace(/<(?:br|\/p|\/div)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ');
+    const descriptions = new Set();
+    const add = value => {
+      const title = value.trim().replace(/^(?:檢附|檢送|附上|附件\s*[0-9０-９]*\s*[：:])\s*/, '')
+        .replace(/\.pdf$/i, '').trim();
+      if (title.length >= 4 && title.length <= 100 && /[\u4e00-\u9fff]/.test(title) &&
+          !/[：:。；@]|如主旨|如說明|詳主旨|詳說明|如附件|^請|^詳|^相關資料$/.test(title)) {
+        descriptions.add(title);
+      }
+    };
+    for (const part of body.split(/[\n；;。]/)) {
+      for (const pair of part.matchAll(/(?:^|[，,、])\s*([^，,、；;()（）]{1,140})[（(]\s*([^()（）]{1,255}\.pdf)\s*[）)]/gi)) {
+        if (pair[2].replace(/\s/g, '').toLowerCase() === name.toLowerCase()) add(pair[1]);
+      }
+      for (const numbered of part.matchAll(/(?:^|[，,、])\s*附件\s*([0-9０-９]+)\s*[：:、.．]\s*([^，,、（(]+)/g)) {
+        if (numbered[1].normalize('NFKC') === number[1]) add(numbered[2]);
+      }
     }
+    if (!descriptions.size && draft.attachmentCount === 1 && Number(number[1]) === 1) {
+      for (const part of body.split(/[\n；;。]/)) {
+        const single = part.match(/^\s*附件\s*[：:]\s*([^，,、（(]+)$/) ||
+          part.match(/(?:^|[：:、])\s*([^，,、：:]+?)\s*如附件\s*$/);
+        if (single) add(single[1]);
+      }
+    }
+    return descriptions.size === 1 ? descriptions.values().next().value : '';
   }
 
   function attachmentNames(files, titles) {
@@ -330,7 +361,7 @@ var GmailHelper = (() => {
 
   return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
     isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
-    checkFilename, canIdentifyTitle, attachmentTitle, attachmentNames, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
+    checkFilename, canIdentifyTitle, attachmentTitle, documentAttachmentTitle, attachmentNames, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
     normalizeAccountIndex, normalizeSendMode, normalizeMaxAttachmentMb, maxBytesForMb, estimateMimeBytes,
     isGmailTabForAccount, checkSendSize, validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
 })();

@@ -79,3 +79,30 @@ test('extracts ODT title in pure JS without Python', async () => {
   const title = await api.extractAttachmentTitleFromBytes(odt, 'ATTACH3.odt');
   assert.equal(title, '桃園市115年度學生資訊教育競賽實施計畫');
 });
+
+test('繁中 PDF 依字型的 ToUnicode 解碼壓縮 CMap 與 TJ 陣列', async () => {
+  const { deflateSync } = require('node:zlib');
+  const stream = (id, text) => {
+    const data = deflateSync(text);
+    return Buffer.concat([
+      Buffer.from(id + ' 0 obj\n<< /Length ' + data.length + ' /Filter /FlateDecode >>\nstream\n'),
+      data, Buffer.from('\nendstream\nendobj\n')
+    ]);
+  };
+  const pdf = Buffer.concat([
+    Buffer.from('%PDF-1.7\n1 0 obj\n<< /Font << /F1 2 0 R /F2 3 0 R >> >>\nendobj\n' +
+      '2 0 obj\n<< /Subtype /Type0 /ToUnicode 5 0 R >>\nendobj\n' +
+      '3 0 obj\n<< /Subtype /Type0 /ToUnicode 6 0 R >>\nendobj\n'),
+    stream(4, 'BT /F1 16 Tf <00010002> Tj /F2 16 Tf [<0001> -30 <0002> <0003> <0004>] TJ ET'),
+    stream(5, '2 beginbfchar\n<0001> <6843>\n<0002> <5712>\nendbfchar'),
+    stream(6, '2 beginbfrange\n<0001> <0002> [<7814> <7FD2>]\n<0003> <0003> <7C21>\nendbfrange\n' +
+      '1 beginbfchar\n<0004> <7AE0>\nendbfchar')
+  ]);
+  assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '桃園研習簡章');
+});
+
+test('PDF 支援 UTF-16BE BOM，無文字的掃描檔保留空標題', async () => {
+  const pdf = content => Buffer.from('%PDF-1.4\n<<>>stream\n' + content + '\nendstream');
+  assert.equal(await api.extractAttachmentTitleFromBytes(pdf('BT <FEFF78147FD27C217AE0> Tj ET')), '研習簡章');
+  assert.equal(await api.extractAttachmentTitleFromBytes(pdf('q /Image1 Do Q')), '');
+});

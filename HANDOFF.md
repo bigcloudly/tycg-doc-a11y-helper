@@ -1,5 +1,5 @@
-目前階段：Step 3 → Step 4｜已收斂 composeButton() 文字備援比對至 Gmail 側欄導覽區並完成測試，進入最終唯讀複審
-剛完成項目：修補 src/gmail-compose.js composeButton() 優先比對專屬選擇器並限縮文字備援於側欄導覽區；補齊 tests/gmail.test.cjs 防誤點測試（32 項全數通過）
-關鍵檔案與目標函式：src/gmail-compose.js（composeButton）；tests/gmail.test.cjs
-待辦事項／已知限制：待 Codex 全新唯讀 Session 複審最新 git diff main...HEAD（附完整 checkFilename 原碼）取得 LGTM 後進入全量回歸與驗收摘要
-建議下一棒代理與分支名稱：Codex（最終唯讀複審，low.config.toml）｜分支：fix/gmail-compose-button-and-attachment-rename
+目前階段：Step 3 → Step 4｜已完成 Gmail 收件人欄位、簽名檔與繁中 PDF ToUnicode/公文備援標題修復與測試，準備 Codex 唯讀審查
+剛完成項目：修補 src/gmail-compose.js 排除同列副本切換按鈕並支援 peoplekit-id 與新版簽名檔；修補 src/attachment-title.js 支援 ToUnicode CMap/UTF-16BE/TJ/FlateDecode；修補 src/gmail-helper.js 與 src/gmail.js 支援公文內文備援命名；補齊 tests/attachment-title-js.test.cjs 與 tests/gmail.test.cjs
+關鍵檔案與目標函式：src/gmail-compose.js（toField, hasCopyField, rejectCopyChip, bodyContent）；src/attachment-title.js；src/gmail-helper.js；src/gmail.js；tests/attachment-title-js.test.cjs；tests/gmail.test.cjs
+待辦事項／已知限制：待 Codex 全新唯讀 Session 審查最新提交並取得 LGTM 後重新打包 .zip 供實機驗收
+建議下一棒代理與分支名稱：Codex（唯讀審查，low.config.toml）｜分支：fix/gmail-compose-button-and-attachment-rename

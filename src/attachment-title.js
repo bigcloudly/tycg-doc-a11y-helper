@@ -91,21 +91,26 @@
     return '';
   }
 
-  async function inflateBytes(bytes, format) {
+  async function inflateBytes(bytes, format, limit = Infinity) {
     if (typeof DecompressionStream !== 'function') return null;
     try {
       const ds = new DecompressionStream(format);
       const writer = ds.writable.getWriter();
-      writer.write(bytes);
-      writer.close();
+      const writing = writer.write(bytes).then(() => writer.close()).catch(() => false);
+      let total = 0;
       const chunks = [];
       const reader = ds.readable.getReader();
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        total += value.length;
+        if (total > limit) {
+          await reader.cancel();
+          return null;
+        }
         chunks.push(value);
       }
-      const total = chunks.reduce((sum, c) => sum + c.length, 0);
+      if (await writing === false) return null;
       const out = new Uint8Array(total);
       let offset = 0;
       for (const c of chunks) { out.set(c, offset); offset += c.length; }
@@ -222,45 +227,147 @@
     return '';
   }
 
-  function decodePdfTextOperators(streamText) {
-    const out = [];
-    for (const m of streamText.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g)) {
-      out.push(m[1].replace(/\\([()\\])/g, '$1'));
+  function unicodeHex(hex) {
+    return hex.replace(/[0-9a-f]{4}/gi, unit => String.fromCharCode(parseInt(unit, 16)));
+  }
+
+  function parseCMap(text) {
+    const map = new Map();
+    for (const block of text.matchAll(/beginbf(char|range)\b([\s\S]*?)endbf\1\b/g)) {
+      const range = block[1] === 'range';
+      const entries = range
+        ? /<([\da-f]+)>\s*<([\da-f]+)>\s*(?:<([\da-f]+)>|\[([^\]]*)\])/gi
+        : /<([\da-f]+)>\s*<([\da-f]+)>/gi;
+      for (const entry of block[2].matchAll(entries)) {
+        const start = parseInt(entry[1], 16);
+        const end = range ? parseInt(entry[2], 16) : start;
+        const base = entry[range ? 3 : 2];
+        const list = entry[4]?.match(/[\da-f]+/gi);
+        if (entry[1].length > 8 || end - start > 65535 || base?.length > 64) continue;
+        for (let code = start; code <= end; code++) {
+          if (map.size >= 65536) return map;
+          const offset = code - start;
+          const hex = list ? list[offset] : offset
+            ? (BigInt('0x' + base) + BigInt(offset)).toString(16).padStart(base.length, '0')
+            : base;
+          if (!hex || hex.length % 4 || hex.length > 64) continue;
+          map.set(code.toString(16).padStart(entry[1].length, '0'), unicodeHex(hex));
+        }
+      }
     }
-    for (const m of streamText.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-      const parts = [...m[1].matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)/g)].map(p => p[1].replace(/\\([()\\])/g, '$1'));
-      if (parts.length) out.push(parts.join(''));
+    return map;
+  }
+
+  function decodeGlyphs(hex, map) {
+    hex = hex.replace(/\s/g, '').toLowerCase();
+    if (hex.startsWith('feff')) return unicodeHex(hex.slice(4));
+    if (!map) return '';
+    let result = '';
+    for (let offset = 0; offset < hex.length;) {
+      const key = [8, 6, 4, 2].find(width => offset + width <= hex.length &&
+        map.has(hex.slice(offset, offset + width)));
+      if (!key) return '';
+      result += map.get(hex.slice(offset, offset + key));
+      offset += key;
     }
-    return out.join('\n');
+    return result;
+  }
+
+  function decodePdfTextOperators(stream, fonts, defaultMap) {
+    const lines = [];
+    let line = '';
+    let map = defaultMap;
+    let pending = '';
+    let inside = false;
+    const tokens = /\/([^\s/()[\]<>]+)\s+[\d.+-]+\s+Tf\b|<([\da-fA-F\s]+)>|\(((?:\\[\s\S]|[^()\\])*)\)|\b(?:BT|ET|Td|TD|Tm|Tj|TJ)\b|T\*|%[^\r\n]*/g;
+    for (const token of stream.matchAll(tokens)) {
+      if (token[0] === 'BT') inside = true;
+      if (!inside || token[0].startsWith('%')) continue;
+      if (token[1]) {
+        map = fonts.has(token[1]) ? fonts.get(token[1]) : defaultMap;
+      } else if (token[2]) {
+        pending += decodeGlyphs(token[2], map);
+      } else if (token[3]) {
+        pending += token[3].replace(/\\([()\\])/g, '$1');
+      } else {
+        if (token[0] === 'Tj' || token[0] === 'TJ') {
+          line += pending;
+        } else {
+          if (line) lines.push(line);
+          line = '';
+          if (token[0] === 'ET') inside = false;
+        }
+        pending = '';
+      }
+      if (lines.length >= 100) break;
+    }
+    return lines.join('\n');
   }
 
   async function extractPdfTitle(bytes) {
-    const latin = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 2 * 1024 * 1024)));
-    const chunks = [];
-    const streamRe = /<<([\s\S]{0,600}?)>>\s*stream\r?\n/g;
+    const latin = new TextDecoder('latin1').decode(bytes);
+    const streams = [];
+    const maps = new Map();
+    const dictionaries = [];
+    const objects = /(?:^|[\r\n])(\d+\s+\d+)\s+obj\b|stream(?:\r\n|\r|\n)/g;
+    let id;
+    let start = 0;
     let match;
-    let inspectedStreams = 0;
-    while ((match = streamRe.exec(latin)) !== null && inspectedStreams < 40) {
-      const dict = match[1];
-      const start = match.index + match[0].length;
-      const end = latin.indexOf('endstream', start);
-      if (end < 0 || end - start > 512 * 1024) continue;
-      inspectedStreams++;
-      let rawText = '';
-      if (/\/FlateDecode\b/.test(dict)) {
-        const inflated = await inflateBytes(bytes.subarray(start, end), 'deflate');
-        if (!inflated) continue;
-        rawText = new TextDecoder('utf-8', { fatal: false }).decode(inflated);
-      } else {
-        rawText = new TextDecoder().decode(bytes.subarray(start, end));
+    let inspected = 0;
+    while ((match = objects.exec(latin)) && inspected < 80) {
+      if (match[1]) {
+        dictionaries.push(latin.slice(start, match.index));
+        id = match[1].replace(/\s+/g, ' ');
+        start = match.index;
+        continue;
       }
-      if (/BT[\s\S]*?ET/.test(rawText)) {
-        const decoded = decodePdfTextOperators(rawText);
-        if (/[\u4e00-\u9fff]/.test(decoded)) chunks.push(decoded);
+      const dict = latin.slice(start, match.index);
+      dictionaries.push(dict);
+      const end = latin.indexOf('endstream', objects.lastIndex);
+      if (end < 0) break;
+      const length = dict.match(/\/Length\s+(\d+)\b(?!\s+\d+\s+R)/);
+      const declaredEnd = objects.lastIndex + Number(length?.[1]);
+      const dataEnd = declaredEnd <= end && end - declaredEnd <= 2
+        ? declaredEnd : end - (latin.slice(end - 2, end).match(/(?:\r\n|\n|\r)$/)?.[0].length || 0);
+      let data = bytes.subarray(objects.lastIndex, dataEnd);
+      objects.lastIndex = start = end + 9;
+      const streamId = id;
+      id = undefined;
+      if (data.length > 1024 * 1024 || /\/Subtype\s*\/Image\b|\/Length1\b/.test(dict)) continue;
+      inspected++;
+      if (/\/FlateDecode\b/.test(dict)) data = await inflateBytes(data, 'deflate', 2 * 1024 * 1024);
+      if (!data) continue;
+      const raw = new TextDecoder().decode(data);
+      if (/beginbf(?:char|range)\b/.test(raw)) {
+        maps.set(streamId, parseCMap(raw));
+      } else if (/\bBT\b/.test(raw) && /\bT[jJ]\b/.test(raw)) {
+        streams.push(raw);
       }
     }
-    if (!chunks.length) return '';
-    return extractContentHeading(chunks.join('\n'));
+    dictionaries.push(latin.slice(start));
+    const resources = dictionaries.join('\n');
+    const fontObjects = new Map();
+    for (const dict of dictionaries) {
+      const object = dict.match(/(\d+\s+\d+)\s+obj\b/);
+      const unicode = dict.match(/\/ToUnicode\s+(\d+\s+\d+)\s+R/);
+      if (object && unicode) {
+        fontObjects.set(object[1].replace(/\s+/g, ' '), maps.get(unicode[1].replace(/\s+/g, ' ')));
+      }
+    }
+    const fonts = new Map();
+    for (const entry of resources.matchAll(/\/([^\s/<>]+)\s+(\d+\s+\d+)\s+R/g)) {
+      const ref = entry[2].replace(/\s+/g, ' ');
+      if (fontObjects.has(ref)) fonts.set(entry[1], fontObjects.get(ref));
+    }
+    const defaultMap = maps.size === 1 ? maps.values().next().value : null;
+    for (const stream of streams) {
+      const text = decodePdfTextOperators(stream, fonts, defaultMap);
+      if (/[\u4e00-\u9fff]/.test(text)) {
+        const title = extractContentHeading(text);
+        if (title) return title;
+      }
+    }
+    return '';
   }
 
   async function extractAttachmentTitleFromBytes(bytes, filename = '') {
