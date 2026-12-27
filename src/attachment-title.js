@@ -1,7 +1,7 @@
 // Pure-JS, zero-dependency, offline attachment title extractor for store-ready mode.
 // Supports DOCX, XLSX, ODT, ODS, PPTX, TXT, and standard FlateDecode/uncompressed PDFs.
 (function (root) {
-  const TITLE_END = /(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|數量表|金額表|彙整表|概算表|結算表|明細表|一覽表|統計表|分配表|配置表|對照表|資料表|登帳資料|清單|成果報告|操作手冊|使用手冊|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓.*課程|培訓說明|時數管理)$/;
+  const TITLE_END = /(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|數量表|金額表|彙整表|概算表|結算表|明細表|一覽表|統計表|分配表|配置表|對照表|資料表|登帳資料|清單|成果報告|(?:操作|使用|教學)手冊|(?:操作|使用|啟用|開通|授權|安裝)說明|指南|指引|流程|步驟|懶人包|注意事項|計畫|辦法|要點|通知|公告|Q&A|FAQ|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓.*課程|培訓說明|時數管理)$/i;
   const MARGIN_NOISE = /^(?:[.\-－_‧·•]+|裝|訂|線|第\d+頁(?:[，,]共\d+頁)?)$/;
 
   function headingLine(line) {
@@ -28,7 +28,8 @@
         const prior = lines[index - 1];
         if (headingLine(prior) && !TITLE_END.test(prior)
             && !/(教育署|教育局|學校|大學|辦公室|基金會)$/.test(prior)
-            && (/[」）)]$/.test(prior) || /(國民中小學|競賽|研習|工作坊|更新|採購|補助|建置|設備|計畫)$/.test(prior)
+            && (/[」）)]$/.test(prior) || /(國民中小學|競賽|研習|工作坊|更新|採購|補助|建置|設備|計畫|系統|作業|開通|配發|授權)$/.test(prior)
+                || /^(?:操作說明|使用指南|開通流程|使用說明|操作手冊|使用手冊|教學手冊)$/.test(line)
                 || /^(?:桃園市|本市|教育部)?1\d{2}年(?:度)?/.test(prior))
             && (prior.length + line.length) <= 100) {
           line = prior + line;
@@ -298,7 +299,7 @@
 
   function decodeGlyphs(hex, map) {
     hex = hex.replace(/\s/g, '').toLowerCase();
-    if (hex.startsWith('feff')) return unicodeHex(hex.slice(4));
+    if (hex.startsWith('feff') && !map?.has('feff')) return unicodeHex(hex.slice(4));
     if (!map) return '';
     let result = '';
     for (let offset = 0; offset < hex.length;) {
@@ -319,6 +320,8 @@
     let inside = false;
     let arrayDepth = 0;
     let fontName = '';
+    const operands = [];
+    let baseline;
     const delimiter = /[\s\0()[\]<>/{}%]/;
     let i = 0;
     while (i < stream.length && lines.length < 100) {
@@ -338,7 +341,19 @@
           else if (next === ')') depth--;
         }
         if (depth) break;
-        if (inside) pending += stream.slice(start, i - 1).replace(/\\([()\\])/g, '$1');
+        if (inside) {
+          const literal = stream.slice(start, i - 1).replace(/\\([0-7]{1,3}|[()\\nrtbf]|\r\n?|\n)/g, (_, value) => {
+            if (/^[0-7]/.test(value)) return String.fromCharCode(parseInt(value, 8) & 255);
+            return ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' })[value] ?? value.replace(/[\r\n]/g, '');
+          });
+          // Literal CID strings carry raw bytes, including sequences that look like UTF-8.
+          if (map || literal.startsWith('\xfe\xff')) {
+            const hex = Array.from(literal, char => char.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+            pending += decodeGlyphs(hex, map);
+          } else {
+            pending += literal;
+          }
+        }
         continue;
       }
       if (ch === '<' && stream[i] !== '<') {
@@ -368,26 +383,59 @@
         fontName = op.slice(1);
         continue;
       }
+      if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(op)) {
+        operands.push(Number(op));
+        if (operands.length > 6) operands.shift();
+        continue;
+      }
       if (op === 'Tf') {
         map = fonts.has(fontName) ? fonts.get(fontName) : defaultMap;
       } else if (op === 'Tj' || op === 'TJ') {
         line += pending;
       } else if (['BT', 'ET', 'Td', 'TD', 'Tm', 'T*', "'", '"'].includes(op)) {
-        if (line) lines.push(line);
-        line = op === "'" || op === '"' ? pending : '';
+        const y = operands.at(-1);
+        const sameLine = op === 'Tm' ? baseline !== undefined && y === baseline :
+          (op === 'Td' || op === 'TD') && y === 0;
+        if (!sameLine) {
+          if (line) lines.push(line);
+          line = op === "'" || op === '"' ? pending : '';
+        }
+        if (op === 'Tm') baseline = y;
+        else if (op === 'Td' || op === 'TD') baseline = (baseline ?? 0) + y;
+        else baseline = undefined;
         if (op === 'ET') inside = false;
-      } else if (/^[\d.+-]+$/.test(op)) {
-        continue;
       }
+      operands.length = 0;
       pending = '';
       fontName = '';
     }
     return lines.join('\n');
   }
 
+  function expandObjectStream(dict, data, dictionaries, budget) {
+    const count = Number(dict.match(/\/N\s+(\d+)\b/)?.[1]);
+    const first = Number(dict.match(/\/First\s+(\d+)\b/)?.[1]);
+    if (!count || count > 10000 || count > budget.objects || !first || first >= data.length) return;
+    // PDF offsets count bytes. Latin-1 keeps one code unit per byte even in binary strings.
+    const raw = new TextDecoder('latin1').decode(data);
+    const header = raw.slice(0, first).trim().split(/\s+/);
+    if (header.length !== count * 2 || header.some(token => !/^\d{1,10}$/.test(token))) return;
+    const offsets = [];
+    for (let index = 0; index < count; index++) {
+      const offset = first + Number(header[index * 2 + 1]);
+      if (offset >= data.length || offset <= offsets.at(-1)) return;
+      offsets.push(offset);
+    }
+    budget.objects -= count;
+    for (let index = 0; index < count; index++) {
+      const object = raw.slice(offsets[index], offsets[index + 1]);
+      if (object.includes('/')) dictionaries.push(header[index * 2] + ' 0 obj\n' + object);
+    }
+  }
+
   async function extractPdfTitle(bytes) {
     const latin = new TextDecoder('latin1').decode(bytes);
-    const budget = { cmapSteps: 0, inflatedBytes: 0 };
+    const budget = { cmapSteps: 0, inflatedBytes: 0, objects: 20000 };
     const streams = [];
     const maps = new Map();
     const dictionaries = [];
@@ -422,11 +470,15 @@
         data = await inflateBytes(data, 'deflate', 2 * 1024 * 1024, budget);
       }
       if (!data) continue;
+      if (/\/Type\s*\/ObjStm\b/.test(dict)) {
+        expandObjectStream(dict, data, dictionaries, budget);
+        continue;
+      }
       const raw = new TextDecoder().decode(data);
       if (/beginbf(?:char|range)\b/.test(raw)) {
         maps.set(streamId, parseCMap(raw, budget));
       } else if (/\bBT\b/.test(raw)) {
-        streams.push(raw);
+        streams.push({ raw, data });
       }
     }
     dictionaries.push(latin.slice(start));
@@ -445,7 +497,16 @@
       if (fontObjects.has(ref)) fonts.set(entry[1], fontObjects.get(ref));
     }
     const defaultMap = maps.size === 1 ? maps.values().next().value : null;
-    for (const stream of streams) {
+    for (const { raw, data } of streams) {
+      let stream = raw;
+      if (maps.size || raw.includes('\ufffd')) {
+        // ISO-8859-1 in TextDecoder aliases Windows-1252, which changes bytes 0x80–0x9f.
+        const chunks = [];
+        for (let start = 0; start < data.length; start += 8192) {
+          chunks.push(String.fromCharCode(...data.subarray(start, start + 8192)));
+        }
+        stream = chunks.join('');
+      }
       const text = decodePdfTextOperators(stream, fonts, defaultMap);
       if (/[\u4e00-\u9fff]/.test(text)) {
         const title = extractContentHeading(text);

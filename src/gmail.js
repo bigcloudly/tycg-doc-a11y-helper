@@ -722,10 +722,15 @@ $('compose').onclick = async () => {
       const outgoing = attachments.slice();
       await sendComposeChunks(outgoing, tabId, composeId, accountIndex, checkDraft);
       checkDraft();
-      return chrome.tabs.sendMessage(tabId, {
+      const response = await chrome.tabs.sendMessage(tabId, {
         type: 'GMAIL_COMPOSE', payload: { title, recipients, html, attachments: outgoing, newTab,
           sessionToken, draftVersion: currentDraftVersion, composeId, expectedAccount, accountIndex, maxBytes, sendMode }
       });
+      if (!response) throw new Error('Gmail 撰寫視窗未回應，請確認分頁仍開啟。');
+      if (response.ok && !response.retryNewTab && typeof response.sent !== 'boolean') {
+        throw new Error('Gmail 未回傳草稿帶入結果，請確認撰寫視窗。');
+      }
+      return response;
     }
     let target = await openGmail(accountIndex);
     checkDraft();
@@ -748,7 +753,7 @@ $('compose').onclick = async () => {
   } catch (error) {
     abortCompose();
     resetPostSend();
-    status.textContent = error.message;
+    status.textContent = error?.message || 'Gmail 草稿帶入失敗，請確認撰寫視窗。';
   } finally {
     if (!lastComposeId) activeComposeTabId = activeComposeId = undefined;
     composing = false;
@@ -766,3 +771,4 @@ $('compose').onclick = async () => {
 
 loadRecipients().catch(error => { status.textContent = error.message; });
 updateSummary();
+      checkDraft();

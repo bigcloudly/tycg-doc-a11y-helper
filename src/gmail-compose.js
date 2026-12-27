@@ -4,9 +4,12 @@
   const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"], ' +
     'input[aria-label*="Bcc" i], input[aria-label*="密件副本"], textarea[aria-label*="Bcc" i], textarea[aria-label*="密件副本"], ' +
     'textarea[aria-label*="Cc" i], textarea[aria-label*="副本"], textarea[aria-label*="To" i], textarea[aria-label*="收件者"]';
-  const signatureSelector = '.gmail_signature, [data-smartmail="gmail_signature"]';
+  const signatureSelector = '.gmail_signature, [data-smartmail="gmail_signature"], [signature], [data-signature], .gmail_signature_prefix';
   const toggleSelector = 'button, [role="button"]';
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
+  const senderSelector = '[data-recipient-type="from"], [name="from"], [aria-label="寄件者"], [aria-label="From" i], ' +
+    '[aria-label^="寄件者："], [aria-label^="From:" i], [data-recipient-type="sender"]';
+  const auxiliarySelector = '[role="listbox"], [role="search"], [role="menu"], [role="tooltip"]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
   const fileSelector = '[download], [data-attachment-id], [data-filename]';
@@ -27,9 +30,13 @@
   function setValue(field, value, check) {
     field.focus();
     check();
-    field.value = value;
+    const prototype = field.tagName === 'TEXTAREA' ? globalThis.HTMLTextAreaElement?.prototype :
+      field.tagName === 'INPUT' ? globalThis.HTMLInputElement?.prototype : undefined;
+    const setter = prototype && Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+    if (setter) setter.call(field, value);
+    else field.value = value;
     check(true);
-    field.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: value }));
   }
 
   const copy = /\bbcc\b|\bcc\b|副本|密件副本/i;
@@ -56,14 +63,17 @@
   function toField(box) {
     const fields = [];
     for (const input of box.querySelectorAll(recipientSelector)) {
-      const row = input.closest(rowSelector) || input.parentElement;
+      const specific = input.parentElement?.closest?.('[data-recipient-type="to"]');
+      const row = specific || input.closest('[role="row"], tr') || input.closest(rowSelector) || input.parentElement;
       if (!row || row === box || input.type === 'hidden' || input.disabled ||
-          input.readOnly || (input.getClientRects && !visible(input)) || hasCopyField(row)) continue;
+          input.readOnly || (input.getClientRects && !visible(input)) ||
+          input.closest(auxiliarySelector + ', ' + senderSelector) ||
+          (!specific && hasCopyField(row))) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
       const label = labelText(row.querySelector('label, [role="rowheader"], td:first-child'));
       const description = [...labels, label].join(' ');
-      if (copy.test(description) || /\bfrom\b|寄件者/i.test(description)) continue;
+      if (/搜尋|\bsearch\b/i.test(description) || copy.test(description) || /\bfrom\b|寄件者/i.test(description)) continue;
       fields.push({ input, row, labeled: /收件者|\bto\b/i.test(description) });
     }
     const labeled = fields.filter(field => field.labeled);
@@ -80,23 +90,45 @@
       }
       if (node === box) break;
     }
+    if (chip.closest('[data-recipient-type="to"], [name="to"]')) return;
     const group = chip.closest(rowSelector) || chip.parentElement;
     if (group && group !== box && hasCopyField(group)) {
       throw new Error('Gmail 收件人與副本欄位混用。');
     }
   }
 
-  function toAddresses(row) {
-    return [...row.querySelectorAll(chipSelector)].map(chip =>
-      ['email', 'data-email', 'data-hovercard-id'].map(key => chip.getAttribute(key)?.toLowerCase())
-        .find(helper.validateEmail)).filter(Boolean);
+  const addressSelector = chipSelector + ', [role="option"], [data-name], [title*="@"], [aria-label*="@"]';
+  function recipientChips(box, body, target) {
+    const chips = new Map();
+    for (const node of box.querySelectorAll(addressSelector)) {
+      if (body.contains(node) || node.closest('input, textarea, ' + auxiliarySelector + ', ' + senderSelector)) continue;
+      const option = node.closest('[role="option"]');
+      const chip = option || node.parentElement?.closest?.(chipSelector) || node;
+      const inRow = target?.row.contains(chip);
+      const explicit = node.getAttribute('email') ||
+        node.getAttribute('data-email') || node.closest('[data-recipient-type], [name="to"], [name="cc"], [name="bcc"]');
+      if (!inRow && !explicit && !option && !node.getAttribute('data-hovercard-id')) continue;
+      if (!option && !explicit && node.closest(toggleSelector)) continue;
+      const addresses = chips.get(chip) || new Set();
+      for (const key of ['email', 'data-email', 'data-hovercard-id', 'data-name', 'title', 'aria-label']) {
+        const value = node.getAttribute(key) || '';
+        for (const address of value.match(/[^\s<>()，,:;"]+@[a-z0-9.-]+/gi) || []) {
+          if (helper.validateEmail(address)) addresses.add(address.toLowerCase());
+        }
+      }
+      if (addresses.size || explicit || option) chips.set(chip, addresses);
+    }
+    return chips;
+  }
+
+  function toAddresses(row, chips) {
+    return [...chips].filter(([chip, addresses]) => row.contains(chip) && addresses.size === 1)
+      .map(([, addresses]) => addresses.values().next().value);
   }
 
   function bodyContent(body) {
     const copy = body.cloneNode(true);
-    if (copy.querySelector(signatureSelector)) {
-      for (const node of copy.querySelectorAll(signatureSelector + ', .gmail_signature_prefix')) node.remove();
-    }
+    for (const node of copy.querySelectorAll(signatureSelector)) node.remove();
     return copy;
   }
 
@@ -362,6 +394,7 @@
     };
     const missingTo = '找不到 Gmail 收件人欄位。';
     let expanded = false;
+    operation.stage = '檢查撰寫視窗';
     const initial = await waitFor(() => {
       const target = findTo();
       if (target || expanded) return target;
@@ -374,37 +407,46 @@
       }
       return null;
     }, missingTo);
-    const recipientChips = () => [...box.querySelectorAll(chipSelector)].filter(chip =>
-      !body.contains(chip) && !chip.closest('[data-recipient-type="from"], [name="from"]'));
-    const hasResidue = pending => [...box.querySelectorAll('input, textarea')].some(input =>
-      input !== subject && input !== pending && !['hidden', 'file'].includes(input.type) &&
-      input.name !== 'from' && input.getAttribute('data-recipient-type') !== 'from' && input.value);
-    if (subject.value || initial.input.value || hasBodyContent(body) || box.querySelector(attachmentSelector) ||
-        box.querySelector('input[name="attach"]')?.files?.length ||
-        hasResidue() ||
-        recipientChips().length) {
-      throw new Error('撰寫視窗已有草稿，請重新帶入。');
-    }
+    const hasResidue = pending => [...box.querySelectorAll('input, textarea')].some(input => {
+      if (!input.value || input === subject || input === pending || ['hidden', 'file', 'search'].includes(input.type) ||
+          input.name === 'from' || input.getAttribute('data-recipient-type') === 'from' ||
+          input.closest?.(senderSelector + ', ' + auxiliarySelector)) return false;
+      const label = input.getAttribute('aria-label') || '';
+      if (/搜尋|\bsearch\b|自動完成|autocomplete/i.test(label)) return false;
+      const recipient = input.matches?.(recipientSelector) ||
+        input.closest?.('[data-recipient-type="to"], [data-recipient-type="cc"], [data-recipient-type="bcc"]');
+      return Boolean(recipient && (!input.getClientRects || visible(input)));
+    });
+    const existing = subject.value ? '主旨' :
+      initial.input.value || hasResidue() || recipientChips(box, body, initial).size ? '收件人' :
+      hasBodyContent(body) ? '內文' :
+      box.querySelector(attachmentSelector) || box.querySelector('input[name="attach"]')?.files?.length ? '附件' : '';
+    if (existing) throw new Error('撰寫視窗已有草稿，請重新帶入。偵測到既有' + existing + '。');
     const expected = new Set();
     let subjectWritten = false;
     let writtenBodyHtml;
     function checkDraftState(pendingInput, waiting = false) {
       checkTarget();
       const target = toField(box);
-      const actual = target ? toAddresses(target.row) : [];
-      const chips = recipientChips();
-      for (const chip of chips) rejectCopyChip(chip, box);
-      if (chips.length !== actual.length || actual.length > expected.size ||
+      const chips = recipientChips(box, body, target);
+      const actual = target ? toAddresses(target.row, chips) : [];
+      for (const chip of chips.keys()) rejectCopyChip(chip, box);
+      if (chips.size !== actual.length || actual.length > expected.size ||
           new Set(actual).size !== actual.length || actual.some(address => !expected.has(address)) ||
           (!waiting && actual.length !== expected.size) ||
-          hasResidue(pendingInput) ||
-          subject.value !== (subjectWritten ? title : '') ||
-          (writtenBodyHtml === undefined ? hasBodyContent(body) :
-            !hasBodyContent(body) || body.innerHTML !== writtenBodyHtml)) {
-        throw new Error('Gmail 草稿內容已變更，已中止帶入。');
+          hasResidue(pendingInput)) {
+        throw new Error('Gmail 草稿內容已變更，請確認收件人欄位。');
+      }
+      if (subject.value !== (subjectWritten ? title : '')) {
+        throw new Error('Gmail 草稿內容已變更，請確認主旨。');
+      }
+      if (writtenBodyHtml === undefined ? hasBodyContent(body) :
+          !hasBodyContent(body) || body.innerHTML !== writtenBodyHtml) {
+        throw new Error('Gmail 草稿內容已變更，請確認內文及簽名檔。');
       }
       return actual.length === expected.size;
     }
+    operation.stage = '填入收件人';
     for (const email of recipients) {
       const { input } = await waitFor(findTo, missingTo);
       const checkInput = () => {
@@ -412,27 +454,32 @@
         if (!input.isConnected || !box.contains(input) || toField(box)?.input !== input) throw new Error('Gmail 收件輸入欄已移出撰寫視窗。');
       };
       await ensureActive(() => { checkInput(); checkDraftState(); });
-      setValue(input, email, () => { checkInput(); checkDraftState(input); });
-      checkInput();
+      expected.add(email.toLowerCase());
+      setValue(input, email, () => { checkInput(); checkDraftState(input, true); });
+      checkTarget();
       for (const type of ['keydown', 'keypress', 'keyup']) {
+        if (!input.isConnected || toField(box)?.input !== input || !input.value) break;
+        if (input.value.toLowerCase() !== email.toLowerCase()) throw new Error('Gmail 收件人輸入值已變更。');
         input.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13,
           which: 13, bubbles: true, cancelable: true }));
-        checkInput();
+        checkTarget();
       }
-      input.blur();
-      checkInput();
-      expected.add(email.toLowerCase());
+      if (input.isConnected && box.contains(input) && toField(box)?.input === input) input.blur();
       await waitFor(() => {
-        checkInput();
-        const ready = checkDraftState(input, true);
-        return ready && !input.value;
-      }, 'Gmail 未確認收件人，請檢查撰寫視窗。');
+        const target = findTo();
+        if (!target) return false;
+        const ready = checkDraftState(target.input, true);
+        return ready && !target.input.value;
+      }, input.isConnected ? 'Gmail 未確認收件人，請檢查撰寫視窗。' :
+        'Gmail 收件輸入欄已移出撰寫視窗，未能確認收件人。');
     }
+    operation.stage = '填入主旨';
     await ensureActive();
     setValue(subject, title, written => {
       subjectWritten = written === true;
       checkDraftState();
     });
+    operation.stage = '填入內文';
     await ensureActive();
     body.focus();
     checkDraftState();
@@ -444,6 +491,7 @@
     body.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     checkDraftState();
     if (files.length) {
+      operation.stage = '掛載附件';
       const transfer = new DataTransfer();
       for (const file of files) transfer.items.add(file);
       await ensureActive();
@@ -473,6 +521,7 @@
     checkTarget();
     checkDrive(page, box, body, originalLinks);
     if (files.length && !attachmentsReady(box, files, page, body, originalLinks)) throw new Error(attachmentError);
+    operation.stage = '確認傳送';
     const auto = sendMode === 'auto';
     const button = auto ? sendButton(box) : null;
     if (auto && !button) throw new Error('無法確認唯一可用的傳送按鈕，請手動確認。');
@@ -712,11 +761,13 @@
       }
       watcher?.cancel?.();
       active = { id: message.payload?.composeId };
-      compose(message.payload, document, active)
+      const current = active;
+      compose(message.payload, document, current)
         .then(result => {
           if (!result.sent) watcher = active;
           return { ok: true, ...result };
-        }, error => ({ ok: false, error: error.message }))
+        }, error => ({ ok: false, error: (current.stage ? 'Gmail ' + current.stage + '失敗。' : '') +
+          (error?.message || '請檢查 Gmail 撰寫視窗。') }))
         .finally(() => { clearChunks(message.payload?.composeId); active = undefined; })
         .then(respond);
       return true;

@@ -448,7 +448,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   class SimulatedEvent {
     constructor(type, options) { Object.assign(this, options, { type }); }
   }
-  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location', 'chrome', 'MutationObserver'];
+  const globals = ['InputEvent', 'KeyboardEvent', 'Event', 'DragEvent', 'DataTransfer', 'document', 'location', 'chrome', 'MutationObserver', 'HTMLInputElement'];
   const originals = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   t.after(() => {
     globals.forEach((key, index) => {
@@ -482,6 +482,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let checks = 0;
     const clock = t.mock.method(Date, 'now', () => {
       if (scenario === 'no-compose') return ++ticks * 8000;
+      if (scenario === 'input-detached' && chips.length) return ++ticks * 16000;
       if (['shared-label', 'shared-bcc'].includes(scenario) && checks) return ++ticks * 16000;
       if (!attached.length) return 0;
       return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
@@ -517,15 +518,27 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         return [{ getAttribute: () => 'Bcc' }];
       };
     }
-    const recipient = { ...field(), querySelectorAll: () => [], isConnected: true, closest: () => row, getAttribute: () => 'To', matches: () => true };
+    let recipient = { ...field(), querySelectorAll: () => [], isConnected: true, closest: selector => selector.includes('tr') ? row : null, getAttribute: () => 'To', matches: () => true };
+    const unnamed = { ...field(), getAttribute: () => null,
+      matches: selector => scenario === 'unnamed' && selector.includes('peoplekit-id') };
     if (scenario === 'peoplekit') {
+      class ControlledInput {
+        set value(value) { this.nativeValue = value; }
+      }
+      globalThis.HTMLInputElement = ControlledInput;
+      recipient.tagName = 'INPUT';
+      Object.defineProperty(recipient, 'value', {
+        get() { return this.nativeValue || ''; },
+        set(value) { if (!value) this.nativeValue = ''; }
+      });
+      unnamed.value = '搜尋提示';
+      unnamed.getAttribute = key => key === 'aria-label' ? '搜尋聯絡人' : null;
       recipient.getAttribute = key => key === 'aria-label' ? '收件者' : key === 'peoplekit-id' ? 'to' : null;
       recipient.closest = selector => selector.includes('tr') ? row : null;
       recipient.matches = selector => selector === 'input[peoplekit-id]';
     }
     const cc = { ...recipient, getAttribute: () => 'Cc' };
     const bcc = { ...recipient, getAttribute: () => '密件副本' };
-    const unnamed = { ...field(), getAttribute: () => null };
     if (scenario === 'input-moved') recipient.focus = () => { recipient.getAttribute = () => 'Cc'; };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
@@ -538,6 +551,16 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         }
         const address = recipient.value;
         recipient.value = '';
+        if (scenario === 'peoplekit') {
+          const option = { parentElement: row, closest: selector => selector === '[role="option"]' ? option : null,
+            getAttribute: key => key === 'aria-label' ? '聯絡人 <' + address + '>' : null };
+          chips.push(option, { parentElement: option, closest: option.closest,
+            getAttribute: key => key === 'data-hovercard-id' ? address : null });
+          recipient.isConnected = false;
+          recipient = Object.defineProperties({}, Object.getOwnPropertyDescriptors(recipient));
+          recipient.isConnected = true;
+          return;
+        }
         chips.push({ closest: () => null, parentElement: row,
           getAttribute: key => key === 'email' ? address : key === 'title' && scenario === 'title-copy' ? 'Bcc' : null });
       }
@@ -556,7 +579,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     if (scenario === 'peoplekit') {
       body.cloneNode = () => {
         const copy = {
-          textContent: (body.textContent || '') + '-- 簽名',
+          innerHTML: '<div><br></div><div class="gmail_signature_prefix">-- </div><div signature>簽名</div>',
+          textContent: (body.textContent || '') + '\n\u200b-- 簽名',
           querySelector: selector => selector.includes('data-smartmail="gmail_signature"') ? signature : null,
           querySelectorAll: selector => selector.includes('data-smartmail="gmail_signature"') ? [
             { remove: () => { copy.textContent = copy.textContent.replace('簽名', ''); } },
@@ -623,6 +647,9 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         if (selector.includes('[name="from"]') && scenario.startsWith('from-')) {
           return [{ value: scenario === 'from-only' ? 'alice-bob@example.com' : 'other@example.com', getAttribute: () => null }];
         }
+        if (selector.includes('[email]') && scenario === 'peoplekit') return [...chips,
+          { closest: selector => selector.includes('from') ? {} : null, getAttribute: () => 'sender@example.com' },
+          { closest: selector => selector.includes('listbox') ? {} : null, getAttribute: () => 'hint@example.com' }];
         if (selector.includes('[email]')) return ['cc', 'bcc'].includes(scenario) && checks ?
           [...chips, { closest: () => null, getAttribute: () => 'extra@example.com' }] : chips;
         if (selector === 'input, textarea') return [recipient, cc, bcc, subject, unnamed];
@@ -946,7 +973,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     assert.equal(previous.value, '舊草稿');
     assert.equal(subject.value, '範例');
     assert.equal(body.textContent, driveText ? 'Google Drive link' : '內文');
-    assert.deepEqual(chips.map(chip => chip.getAttribute('email')), ['a@example.com', 'b@example.com']);
+    const addresses = chips.map(chip => chip.getAttribute('email') || chip.getAttribute('data-hovercard-id'));
+    assert.deepEqual(addresses.filter(Boolean), ['a@example.com', 'b@example.com']);
     assert.deepEqual(events, ['input', 'input', useInput ? 'change' : 'drop']);
     const [file] = (useInput ? input : body).files;
     assert.equal(file.name, filenameText);
@@ -1300,7 +1328,7 @@ test('轉檔等待期間切換空白草稿後舊掃描停止列檔', async () =>
 
 test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿', async () => {
   const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
-  for (const scenario of ['rule', 'expired', 'removed', 'updated', 'draft', 'reopen', 'removedBeforeSend', 'valid']) {
+  for (const scenario of ['rule', 'expired', 'removed', 'updated', 'draft', 'reopen', 'removedBeforeSend', 'incomplete', 'valid']) {
     const origin = 'https://edms.tycg.gov.tw';
     const sessionToken = crypto.randomUUID();
     const parent = {};
@@ -1337,7 +1365,7 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
           if (scenario === 'rule' && message.type === 'GMAIL_COMPOSE') {
             context.changed({ gmailExpectedAccount: { newValue: '@example.org' } }, 'local');
           }
-          return { ok: true };
+          return scenario === 'incomplete' ? { ok: true } : { ok: true, sent: false };
         } }
       }
     });
@@ -1358,6 +1386,11 @@ test('Gmail 帶入檢查工作階段期限、清除、更新與撰寫中換稿',
     assert.equal(elements.rescan.disabled, true);
     await composing;
     assert.equal(elements.rescan.disabled, false);
+    if (scenario === 'incomplete') {
+      assert.match(context.status.textContent, /未回傳草稿帶入結果/);
+      assert.equal(sent[1].type, 'GMAIL_COMPOSE_ABORT');
+      continue;
+    }
     if (scenario === 'rule') {
       assert.equal(sent[1].type, 'GMAIL_COMPOSE_ABORT');
       assert.equal(sent[1].composeId, sent[0].payload.composeId);
@@ -1711,4 +1744,17 @@ test('超過 12 MiB 的瀏覽器附件分段讀取、傳送與還原', async () 
   const [complete] = restoreAttachments({ ...payload, composeId: 'maximum', attachments: large });
   assert.equal(helper.validateHelperReadResponse({ ...complete, ok: true }, file.name, maximum).size, maximum);
   assert.equal(helper.checkTotalAttachmentBytes([complete], maximum), maximum);
+});
+test('多附件備援依明確清單順序配對，純附件編號及數量不符時保留原名', () => {
+  const identify = sourceText => [1, 2].map(index =>
+    helper.documentAttachmentTitle('ATTACH' + index + '.pdf', { sourceText, attachmentCount: 2 }));
+  for (const source of ['檢附系統操作說明及帳號開通流程各1份。',
+    '附件：一、系統操作說明 二、帳號開通流程', '附件：系統操作說明、帳號開通流程',
+    '附件：\n系統操作說明\n帳號開通流程', '系統操作說明、帳號開通流程如附件1、附件2',
+    '系統操作說明如附件1，帳號開通流程如附件2']) {
+    assert.deepEqual(identify(source), ['系統操作說明', '帳號開通流程'], source);
+  }
+  for (const source of ['如附件1、附件2', '附件：系統操作說明', '附件：一、系統操作說明 三、帳號開通流程']) {
+    assert.deepEqual(identify(source), ['', ''], source);
+  }
 });

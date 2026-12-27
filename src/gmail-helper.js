@@ -146,6 +146,43 @@ var GmailHelper = (() => {
         if (numbered[1].normalize('NFKC') === number[1]) add(numbered[2]);
       }
     }
+    if (!descriptions.size && draft.attachmentCount > 1) {
+      const count = draft.attachmentCount;
+      const index = Number(number[1]) - 1;
+      const normalized = body.replace(/\r\n?/g, '\n').replace(/[０-９]/g, digit => digit.normalize('NFKC'));
+      const lists = normalized.matchAll(/(?:附件\s*[：:]|檢附|檢送|附上)\s*([^。；;]+)/g);
+      for (const list of lists) {
+        const section = list[1].split(/\n\s*(?:主旨|說明|正本|副本|辦法|備註)\s*[：:]/)[0];
+        const clean = section.replace(/(?:各\s*)?[1一]\s*份\s*$/, '').trim();
+        const numbered = [...clean.matchAll(/(?:^|[\s，,、])([1-9]\d*|[一二三四五六七八九十])[.．、]\s*/g)];
+        if (numbered.length) {
+          if (numbered.length !== count || !numbered.every((entry, position) =>
+            Number(entry[1]) === position + 1 || entry[1] === '一二三四五六七八九十'[position])) continue;
+          const entry = numbered[index];
+          add(clean.slice(entry.index + entry[0].length, numbered[index + 1]?.index).replace(/[，,、]\s*$/, ''));
+        } else {
+          const parts = clean.split(/[、，,\n]/).map(value => value.trim()).filter(Boolean);
+          const names = parts.length === 1 ? clean.split(/\s*及\s*/) : parts;
+          if (names.length === count && names.every(value => value && !/附件|如主旨|如說明/.test(value))) {
+            add(names[index]);
+          }
+        }
+      }
+      for (const part of normalized.split(/[\n；;。]/)) {
+        if (!/、\s*附件\s*\d+/.test(part)) {
+          for (const reference of part.matchAll(/([^，,、：:]+?)\s*如附件\s*(\d+)(?=$|[，,、])/g)) {
+            if (Number(reference[2]) === index + 1) add(reference[1]);
+          }
+        }
+        const paired = part.match(/(?:^|[：:])([^：:]+?)\s*如附件\s*(\d+(?:\s*、\s*附件\s*\d+)+)$/);
+        if (!paired) continue;
+        const labels = paired[1].split(/\s*[、，,及]\s*/);
+        const ids = paired[2].match(/\d+/g).map(Number);
+        if (labels.length === count && ids.length === count && ids.every((id, position) => id === position + 1)) {
+          add(labels[index]);
+        }
+      }
+    }
     if (!descriptions.size && draft.attachmentCount === 1 && Number(number[1]) === 1) {
       for (const part of body.split(/[\n；;。]/)) {
         const single = part.match(/^\s*附件\s*[：:]\s*([^，,、（(]+)$/) ||

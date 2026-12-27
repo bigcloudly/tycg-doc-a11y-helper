@@ -142,3 +142,29 @@ test('PDF 解壓上限跨串流累計，超限後仍可讀取未壓縮標題', a
     compressed('BT (研習簡章) Tj ET'), Buffer.from('<<>>stream\nBT (招生簡章) Tj ET\nendstream')]);
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '招生簡章');
 });
+
+test('PDF ObjStm 字型資源、Identity-H CID、跨 Tj 與同一基線定位', async () => {
+  const resources = '<< /Font << /F1 2 0 R /F2 3 0 R >> >>';
+  const font = '<< /Subtype /Type0 /Encoding /Identity-H /ToUnicode 5 0 R >>';
+  const header = '1 0 2 ' + resources.length + ' 3 ' + (resources.length + font.length) + ' ';
+  const compressed = zlib.deflateSync(header + resources + font + '<< /ToUnicode 6 0 R >>');
+  const pdf = Buffer.concat([
+    Buffer.from('%PDF-1.7\n8 0 obj\n<< /Type /ObjStm /N 3 /First ' + header.length +
+      ' /Length ' + compressed.length + ' /Filter /FlateDecode >>\nstream\n'),
+    compressed,
+    Buffer.from('\nendstream\nendobj\n5 0 obj\n<<>>stream\n2 beginbfchar\n<0001> <7CFB>\n<0002> <7D71>\n' +
+      'endbfchar\nendstream\n6 0 obj\n<<>>stream\n4 beginbfchar\n<80> <64CD>\n<02> <4F5C>\n' +
+      '<000003> <8AAA>\n<00000004> <660E>\nendbfchar\nendstream\n7 0 obj\n<<>>stream\n' +
+      'BT /F1 18 Tf 1 0 0 1 10 80 Tm (\\000\\001\\000\\002) Tj ' +
+      '/F2 18 Tf 1 0 0 1 40 80 Tm (\\200) Tj 8 0 Td <02> Tj [<000003> -20 <00000004>] TJ ' +
+      '0 -15 TD (1) Tj T* (2) Tj ET\nendstream')
+  ]);
+  assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '系統操作說明');
+});
+
+test('公文附件標題優先於頁首，跨行保留完整名稱', async () => {
+  for (const title of ['系統授權配發及開通操作說明', '系統使用指南', '帳號開通流程', '服務FAQ', '操作Q&A']) {
+    assert.equal(await api.extractAttachmentTitleFromBytes(Buffer.from('頁首文字\n' + title)), title);
+  }
+  assert.equal(await api.extractAttachmentTitleFromBytes(Buffer.from('系統授權配發及開通\n操作說明')), '系統授權配發及開通操作說明');
+});
