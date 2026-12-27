@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -47,6 +48,23 @@ class PackExtensionTest(unittest.TestCase):
             expected = ["LICENSE", "icons/icon.png", "manifest.json", "src/main.js"]
             self.assertEqual(archive.namelist(), expected)
             self.assertEqual(count, len(expected))
+
+    def test_extension_allowlist(self):
+        excluded = ("src/config.local.json", "src/backup.zip", "icons/icon.png.bak")
+        for name in excluded:
+            self.create_file(name)
+        output, _, _ = self.build()
+        with zipfile.ZipFile(output) as archive:
+            for name in excluded:
+                self.assertNotIn(name, archive.namelist())
+
+    def test_hard_link_rejection(self):
+        try:
+            os.link(self.root / "src/main.js", self.root / "src/linked.js")
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"Hard links unavailable: {exc}")
+        with self.assertRaisesRegex(ValueError, "Hard link not allowed"):
+            self.build()
 
     def test_manifest_version(self):
         with self.assertRaises(ValueError):

@@ -10,6 +10,8 @@ import time
 import zipfile
 from pathlib import Path, PureWindowsPath
 
+ALLOWED_EXTENSIONS = {".css", ".gz", ".html", ".js", ".png", ".txt"}
+
 
 def _reject_link(path):
     if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
@@ -69,8 +71,11 @@ def _read_regular_file(root, path):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"Not a regular file: {path}")
+        if st.st_nlink > 1:
+            raise ValueError(f"Hard link not allowed: {path}")
         stream = os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -116,8 +121,7 @@ def collect_package_files(root_dir):
     def visit(path, ancestors):
         _reject_link(path)
         name = path.name
-        if (name.startswith(".") or name.lower() in {"__pycache__", "thumbs.db"}
-                or path.suffix.lower() in {".pyc", ".pyo", ".log"}):
+        if name.startswith(".") or name.lower() in {"__pycache__", "thumbs.db"}:
             return
         target = _inside(root, path)
         if target.is_dir():
@@ -125,7 +129,7 @@ def collect_package_files(root_dir):
                 raise ValueError(f"Directory cycle: {path}")
             for child in path.iterdir():
                 visit(child, ancestors | {target})
-        elif target.is_file():
+        elif target.is_file() and (path.parent == root or path.suffix.lower() in ALLOWED_EXTENSIONS):
             files.append((path, path.relative_to(root).as_posix()))
 
     for name in ("manifest.json", "LICENSE", "src", "icons"):
