@@ -1,13 +1,16 @@
 (() => {
   const helper = typeof module !== 'undefined' && module.exports ? require('./gmail-helper.js') : GmailHelper;
   const subjectSelector = 'input[name="subjectbox"]';
-  const recipientSelector = 'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"], ' +
+  const toSelector = '[data-recipient-type="to"], [name="to"]';
+  const copySelector = '[name="cc"], [name="bcc"], [data-recipient-type="cc"], [data-recipient-type="bcc"]';
+  const recipientSelector = '[name="to"] input, [name="to"] textarea, [data-recipient-type="to"] input, [data-recipient-type="to"] textarea, input[role="combobox"], ' +
+    'textarea[name="to"], input[aria-label*="收件者"], input[aria-label*="To" i], input[peoplekit-id], input[aria-label*="Cc" i], input[aria-label*="副本"], input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="cc"], textarea[name="bcc"], ' +
     'input[aria-label*="Bcc" i], input[aria-label*="密件副本"], textarea[aria-label*="Bcc" i], textarea[aria-label*="密件副本"], ' +
     'textarea[aria-label*="Cc" i], textarea[aria-label*="副本"], textarea[aria-label*="To" i], textarea[aria-label*="收件者"]';
   const signatureSelector = '.gmail_signature, [data-smartmail="gmail_signature"], [signature], [data-signature], .gmail_signature_prefix';
   const toggleSelector = 'button, [role="button"], [role="link"], a';
   const recipientContent = 'input, textarea, [role="option"], [email], [data-email], [data-hovercard-id]';
-  const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
+  const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"], [name="to"]';
   const senderSelector = '[data-recipient-type="from"], [name="from"], [aria-label="寄件者"], [aria-label="From" i], ' +
     '[aria-label^="寄件者："], [aria-label^="From:" i], [data-recipient-type="sender"]';
   const auxiliarySelector = '[role="listbox"], [role="search"], [role="menu"], [role="tooltip"], [role="status"], [role="alert"]';
@@ -50,17 +53,22 @@
     if (!node || node.matches?.(recipientContent) || node.querySelector?.(recipientContent) ||
         node.hasAttribute?.('name') || node.hasAttribute?.('data-recipient-type')) return false;
     return [node.textContent, node.getAttribute('aria-label')].some(value =>
-      /^(?:新增\s*|Add\s+)?(?:副本|密件副本|Cc|Bcc)(?:\s*收件者)?(?:\s*\(Ctrl-Shift-[CB]\))?$/i
+      /^(?:新增\s*|Add\s+)?(?:副本|密件副本|Cc|Bcc)(?:\s*收件者)?(?:\s*[（(][^()（）]{1,24}[)）])?$/i
         .test(value?.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim()));
   }
 
   function labelText(node) {
     if (!node || copyToggle(node.closest(toggleSelector))) return '';
     const label = node.cloneNode(true);
-    for (const child of label.querySelectorAll(toggleSelector + ', ' + chipSelector)) {
-      if (child.matches(chipSelector) || copyToggle(child)) child.remove();
+    for (const child of label.querySelectorAll(toggleSelector + ', ' + chipSelector + ', ' + copySelector)) {
+      // 副本容器由 hasCopyField 依可見性及內容判斷，避免外層 td 重複計入隱藏標籤。
+      if (child.matches(chipSelector + ', ' + copySelector) || copyToggle(child)) child.remove();
     }
     return label.textContent;
+  }
+
+  function hasVisibleRecipientContent(node) {
+    return [...(node.querySelectorAll?.(recipientContent) || [])].some(visible);
   }
 
   function hasCopyField(row) {
@@ -68,21 +76,28 @@
     const fields = '[name], [aria-label], [data-recipient-type], [title]';
     return [row, ...row.querySelectorAll(fields + ', ' + labels)]
       .some(node => !node.closest?.(auxiliarySelector + ', ' + senderSelector) &&
-        !node.matches?.('input[type="hidden"], input[type="search"]') &&
+        !node.matches?.('input[type="search"]') &&
         !copyToggle(node.closest?.(toggleSelector)) &&
-        (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))));
+        (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))) &&
+        (!node.getClientRects || visible(node) || node.value ||
+          [...(node.querySelectorAll?.('input, textarea') || [])].some(field => field.value) ||
+          node.querySelector?.(addressSelector)));
   }
 
   function toField(box) {
     const fields = [];
     for (const input of box.querySelectorAll(recipientSelector)) {
-      const specific = input.parentElement?.closest?.('[data-recipient-type="to"]');
-      const row = specific || input.closest('[role="row"], tr') || input.closest(rowSelector) || input.parentElement;
+      const specific = input.parentElement?.closest?.(toSelector);
+      const shared = input.closest('[role="row"], tr');
+      const row = specific || (input.getAttribute('name') === 'to' && input.parentElement?.closest?.(rowSelector)) ||
+        shared || input.closest(rowSelector) || input.parentElement;
       if (!row || row === box || input.type === 'hidden' || input.disabled ||
           input.readOnly || (input.getClientRects && !visible(input)) ||
           input.type === 'search' || input.closest(auxiliarySelector + ', ' + senderSelector) ||
+          input.closest(copySelector) || input.closest(bodySelector) || input === box.querySelector(subjectSelector) ||
+          input.closest('input[name="attach"], [role="option"]') ||
           /自動完成|autocomplete/i.test(input.getAttribute('aria-label') || '') ||
-          (!specific && hasCopyField(row))) continue;
+          hasCopyField(row) || (shared && shared !== row && shared !== box && hasCopyField(shared))) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
       const label = labelText(row.querySelector('label, [role="rowheader"], td:first-child'));
@@ -104,7 +119,7 @@
       }
       if (node === box) break;
     }
-    if (chip.closest('[data-recipient-type="to"], [name="to"]')) return;
+    if (chip.closest(toSelector)) return;
     const group = chip.closest(rowSelector) || chip.parentElement;
     if (group && group !== box && hasCopyField(group)) {
       throw new Error('Gmail 收件人與副本欄位混用。');
@@ -461,7 +476,7 @@
       const target = findTo();
       if (target || expanded) return target;
       const controls = [...box.querySelectorAll('label, [role="button"], [role="rowheader"], [aria-label], div, span')]
-        .filter(node => !node.matches('input, textarea') && !node.querySelector?.(recipientContent) &&
+        .filter(node => !node.matches('input, textarea') && !hasVisibleRecipientContent(node) &&
           !node.closest?.(auxiliarySelector + ', ' + senderSelector + ', ' + bodySelector + ', ' + chipSelector + ', a, [role="link"]') &&
           !hasCopyAttribute(node) &&
           /^(?:收件者|To)[:：]?$/i.test((node.getAttribute('aria-label') || node.textContent).trim()) &&
@@ -470,7 +485,7 @@
       if (innermost.length === 1) {
         const control = innermost[0];
         const collapsed = control.closest?.('.aoD.hl');
-        const trigger = collapsed && box.contains(collapsed) && visible(collapsed) && !collapsed.querySelector(recipientContent)
+        const trigger = collapsed && box.contains(collapsed) && visible(collapsed) && !hasVisibleRecipientContent(collapsed)
           ? collapsed : control;
         expanded = true;
         trigger.click();
@@ -483,9 +498,8 @@
           input.closest?.(senderSelector + ', ' + auxiliarySelector)) return false;
       const label = input.getAttribute('aria-label') || '';
       if (/搜尋|\bsearch\b|自動完成|autocomplete/i.test(label)) return false;
-      const recipient = input.matches?.(recipientSelector) ||
-        input.closest?.('[data-recipient-type="to"], [data-recipient-type="cc"], [data-recipient-type="bcc"]');
-      return Boolean(recipient && (!input.getClientRects || visible(input)));
+      const recipient = input.matches?.(recipientSelector) || input.closest?.(toSelector + ', ' + copySelector);
+      return Boolean(recipient && (input.closest?.(copySelector) || !input.getClientRects || visible(input)));
     });
     const existing = subject.value ? '主旨' :
       initial.input.value || hasResidue() || recipientChips(box, body, initial).size ? '收件人' :
