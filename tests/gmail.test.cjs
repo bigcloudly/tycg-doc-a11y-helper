@@ -466,9 +466,13 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
+  const gmailDom = ['gmail-text', 'gmail-div', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
+  const existingDraft = ['body', 'existing', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
+  for (const scenario of [...gmailDom, '撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'comma-label', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
+    const realDom = gmailDom.includes(scenario);
+    const peoplekit = realDom || scenario === 'peoplekit';
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
     const link = {
@@ -484,26 +488,33 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       if (scenario === 'no-compose') return ++ticks * 8000;
       if (scenario === 'input-detached' && chips.length) return ++ticks * 16000;
       if (['shared-label', 'shared-bcc'].includes(scenario) && checks) return ++ticks * 16000;
+      if (realDom && !attached.length) return ++ticks * 100;
       if (!attached.length) return 0;
       return ++ticks * (['adjacent', 'split', 'no-button', 'timeout', 'wrong-file', 'missing'].includes(scenario) ? 5000 : 100) + (scenario === 'late-progress' && ticks > 3 ? 16000 : 0);
     });
     const chips = [];
-    let expanded = scenario !== 'collapsed';
+    let expanded = scenario !== 'collapsed' && !realDom;
     const events = [];
     const field = () => ({ value: '', focus() {}, blur() {}, dispatchEvent(event) { events.push(event.type); } });
     const row = { contains: node => chips.includes(node), matches: () => false, querySelector: () => null, querySelectorAll: selector => selector.includes('[email]') ? chips : [], getAttribute: () => 'To' };
-    if (scenario === 'peoplekit') {
+    if (peoplekit) {
       row.tagName = 'TR';
-      const buttons = ['副本', '密件副本'].map(textContent => ({
-        textContent, getAttribute: key => key === 'aria-label' ? textContent : key === 'role' ? 'button' : null,
-        closest: selector => selector.includes('button') ? true : null
-      }));
+      const buttons = ['副本', '密件副本'].map((textContent, index) => {
+        const role = realDom ? 'link' : 'button';
+        const ariaLabel = realDom ? '新增' + textContent + '收件者 \u202a(Ctrl-Shift-' +
+          (index ? 'B' : 'C') + ')\u202c' : textContent;
+        return {
+          textContent, getAttribute: key => key === 'aria-label' ? ariaLabel : key === 'role' ? role : null,
+          closest(selector) { return selector.includes('[role="' + role + '"]') ? this : null; },
+          querySelector: () => null, click: () => assert.fail('誤點副本切換')
+        };
+      });
       row.getAttribute = () => null;
       row.querySelectorAll = selector => selector.includes('[email]') ? chips : [...chips, ...buttons];
     }
     if (scenario === 'shared-label') {
       const label = {
-        textContent: '密件副本', getAttribute: () => null, matches: () => true,
+        textContent: '密件副本', getAttribute: () => null, matches: selector => selector.includes('label'),
         closest: () => null, cloneNode() { return { ...this, querySelectorAll: () => [] }; }
       };
       row.querySelectorAll = selector => {
@@ -521,7 +532,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     let recipient = { ...field(), querySelectorAll: () => [], isConnected: true, closest: selector => selector.includes('tr') ? row : null, getAttribute: () => 'To', matches: () => true };
     const unnamed = { ...field(), getAttribute: () => null,
       matches: selector => scenario === 'unnamed' && selector.includes('peoplekit-id') };
-    if (scenario === 'peoplekit') {
+    if (peoplekit) {
       class ControlledInput {
         set value(value) { this.nativeValue = value; }
       }
@@ -534,11 +545,25 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       unnamed.value = '搜尋提示';
       unnamed.getAttribute = key => key === 'aria-label' ? '搜尋聯絡人' : null;
       recipient.getAttribute = key => key === 'aria-label' ? '收件者' : key === 'peoplekit-id' ? 'to' : null;
-      recipient.closest = selector => selector.includes('tr') ? row : null;
+      recipient.closest = selector => selector.includes(', tr') ? row : null;
       recipient.matches = selector => selector === 'input[peoplekit-id]';
+      if (realDom) recipient.getClientRects = () => expanded ? [1] : [];
     }
     const cc = { ...recipient, getAttribute: () => 'Cc' };
     const bcc = { ...recipient, getAttribute: () => '密件副本' };
+    if (realDom) {
+      for (const [input, name, label] of [[cc, 'cc', '副本收件者'], [bcc, 'bcc', '密件副本收件者']]) {
+        input.getAttribute = key => key === 'name' ? name : key === 'aria-label' ? label : null;
+        input.matches = selector => selector.includes('[name="' + name + '"]');
+        input.value = scenario === 'gmail-' + name ? 'old@example.com' : '';
+      }
+      unnamed.value = 'hidden@example.com';
+      unnamed.matches = selector => selector.includes('peoplekit-id');
+      unnamed.getClientRects = () => [];
+      if (scenario === 'gmail-chip') chips.push({
+        closest: () => null, parentElement: bcc, getAttribute: key => key === 'email' ? 'old@example.com' : null
+      });
+    }
     if (scenario === 'input-moved') recipient.focus = () => { recipient.getAttribute = () => 'Cc'; };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
@@ -551,7 +576,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         }
         const address = recipient.value;
         recipient.value = '';
-        if (scenario === 'peoplekit') {
+        if (peoplekit) {
           const option = { parentElement: row, closest: selector => selector === '[role="option"]' ? option : null,
             getAttribute: key => key === 'aria-label' ? '聯絡人 <' + address + '>' : null };
           chips.push(option, { parentElement: option, closest: option.closest,
@@ -575,7 +600,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     };
     const body = field();
     Object.defineProperty(body, 'innerHTML', { get() {
-      const marker = scenario === 'peoplekit' ? 'data-smartmail="gmail_signature"' : 'class="gmail_signature"';
+      const marker = peoplekit ? 'data-smartmail="gmail_signature"' : 'class="gmail_signature"';
       const signed = '<div ' + marker + '>' + signature.innerHTML + '</div>';
       return signature.moved ? signed + body.textContent : body.textContent + link.href + signed;
     } });
@@ -584,7 +609,22 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       innerHTML: scenario === 'rewrite' ? body.textContent : body.textContent && '<a href="' + link.href + '">' + body.textContent + '</a>',
       textContent: scenario === 'body' ? '舊內容' : body.textContent || '', querySelectorAll: () => [], querySelector: () => null
     });
-    if (scenario === 'peoplekit') {
+    if (realDom) {
+      body.cloneNode = () => {
+        const separator = {
+          nodeType: scenario === 'gmail-div' ? 1 : 3,
+          matches: selector => selector.includes('div'),
+          textContent: '-- ', remove() { this.textContent = ''; }
+        };
+        const signed = { previousSibling: separator, remove() {} };
+        return {
+          get textContent() { return (body.textContent || '') + separator.textContent; },
+          querySelectorAll: selector => selector.includes('data-smartmail="gmail_signature"') &&
+            scenario !== 'gmail-no-signature' ? [signed] : [],
+          querySelector: () => null
+        };
+      };
+    } else if (peoplekit) {
       body.cloneNode = () => {
         const copy = {
           innerHTML: '<div><br></div><div class="gmail_signature_prefix">-- </div><div signature>簽名</div>',
@@ -601,7 +641,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     body.querySelectorAll = selector => selector === 'a[href]' ? body.links :
       selector === '.gmail_signature' ? [signature] : [];
     body.contains = node => node === link;
-    body.querySelector = selector => scenario !== 'peoplekit' || selector.includes('data-smartmail="gmail_signature"') ? signature : null;
+    body.querySelector = selector => scenario !== 'gmail-no-signature' &&
+      (!peoplekit || selector.includes('data-smartmail="gmail_signature"')) ? signature : null;
     body.prepend = content => { body.textContent = driveText ? 'Google Drive link' : content.textContent; };
     body.dispatchEvent = event => {
       events.push(event.type);
@@ -655,7 +696,8 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         if (selector.includes('[name="from"]') && scenario.startsWith('from-')) {
           return [{ value: scenario === 'from-only' ? 'alice-bob@example.com' : 'other@example.com', getAttribute: () => null }];
         }
-        if (selector.includes('[email]') && scenario === 'peoplekit') return [...chips,
+        if (selector.includes('[email]') && peoplekit) return [...chips,
+          { closest: () => null, getClientRects: () => [], getAttribute: key => key === 'data-hovercard-id' ? 'hint@example.com' : null },
           { closest: selector => selector.includes('from') ? {} : null, getAttribute: () => 'sender@example.com' },
           { closest: selector => selector.includes('listbox') ? {} : null, getAttribute: () => 'hint@example.com' }];
         if (selector.includes('[email]')) return ['cc', 'bcc'].includes(scenario) && checks ?
@@ -668,8 +710,22 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           return [link];
         }
         if (selector.includes('peoplekit')) {
-          if (!expanded) return [];
-          return scenario === 'peoplekit' ? [recipient] : [cc, bcc, recipient];
+          if (!expanded && !realDom) return [];
+          return peoplekit ? [recipient] : [cc, bcc, recipient];
+        }
+        if (realDom && selector.includes('div, span') && !expanded) {
+          const span = {
+            textContent: '收件者', getAttribute: () => null, matches: () => false,
+            getClientRects: () => [1], click: () => { expanded = true; }
+          };
+          const div = { ...span, contains: node => node === span, querySelector: () => null };
+          if (scenario === 'gmail-text') {
+            span.closest = selector => selector === '.aoD.hl' ? div : null;
+            span.click = () => assert.fail('應點擊收合列');
+            const contains = box.contains;
+            box.contains = node => node === div || contains(node);
+          }
+          return [div, span];
         }
         if (selector.startsWith('label,') && !expanded) return [{
           textContent: '收件者', getAttribute: () => null, matches: () => false,
@@ -827,9 +883,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         return poll && selector.includes('subjectbox') ? [...result, { getClientRects: () => [1] }] : result;
       };
     }
-    const action = compose({ newTab: scenario === 'new-tab', sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
+    const operation = {};
+    const payload = { newTab: scenario === 'new-tab', sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
       draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: [scenario === 'comma-label' ? 'a?b@example.com' : 'a@example.com', 'b@example.com'],
-      attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
+      attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] };
+    const action = compose(payload, page, operation);
     if (auto || manual) {
       if (scenario === 'auto-other' || scenario === 'auto-initial-other') {
         await assert.rejects(action, /偵測到其他撰寫視窗/);
@@ -963,9 +1021,27 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       clock.mock.restore();
       continue;
     }
-    if (['body', 'existing'].includes(scenario)) {
-      await assert.rejects(action, /已有草稿/);
+    if (existingDraft.includes(scenario)) {
+      await assert.rejects(action, scenario === 'gmail-no-signature' ? /偵測到既有內文/ :
+        realDom ? /偵測到既有收件人/ : /已有草稿/);
+      assert.equal(operation.stage, '檢查撰寫視窗');
       assert.equal(subject.value, '');
+      assert.equal(attached.length, 0);
+      assert.equal(recipient.value, '');
+      if (scenario === 'gmail-no-signature') {
+        subjects.splice(0, subjects.length, previous);
+        expanded = false;
+        let listener;
+        const chrome = { runtime: { id: 'test', onMessage: { addListener: fn => { listener = fn; } } } };
+        const context = vm.createContext({ chrome, document: page, location, File, atob, URL, URLSearchParams, Date, setTimeout });
+        for (const name of ['gmail-helper', 'gmail-compose']) {
+          vm.runInContext(readFileSync(require.resolve('../src/' + name + '.js'), 'utf8'), context);
+        }
+        const message = { type: 'GMAIL_COMPOSE', payload: { ...payload, accountIndex: 0, attachments: [] } };
+        const response = await new Promise(resolve => listener(message, { id: 'test' }, resolve));
+        assert.equal(response.ok, false);
+        assert.match(response.error, /^Gmail 檢查撰寫視窗失敗。.*偵測到既有內文。$/);
+      }
     } else if (scenario === 'upload-window') {
       await assert.rejects(action, /視窗已變更/);
     } else if (['removed', 'adjacent', 'split', 'no-button', 'error', 'timeout', 'wrong-file', 'missing', 'late-error', 'late-progress'].includes(scenario)) {
@@ -974,10 +1050,10 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       await action;
     }
     clock.mock.restore();
+    if (existingDraft.includes(scenario)) continue;
     assert.equal(cc.value, '');
     assert.equal(bcc.value, '');
-    if (['body', 'existing'].includes(scenario)) continue;
-    assert.equal(body.querySelector(scenario === 'peoplekit' ? '[data-smartmail="gmail_signature"]' : '.gmail_signature'), signature);
+    assert.equal(body.querySelector(peoplekit ? '[data-smartmail="gmail_signature"]' : '.gmail_signature'), signature);
     assert.equal(previous.value, '舊草稿');
     assert.equal(subject.value, '範例');
     assert.equal(body.textContent, driveText ? 'Google Drive link' : '內文');

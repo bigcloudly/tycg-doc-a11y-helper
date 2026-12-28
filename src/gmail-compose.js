@@ -5,11 +5,12 @@
     'input[aria-label*="Bcc" i], input[aria-label*="密件副本"], textarea[aria-label*="Bcc" i], textarea[aria-label*="密件副本"], ' +
     'textarea[aria-label*="Cc" i], textarea[aria-label*="副本"], textarea[aria-label*="To" i], textarea[aria-label*="收件者"]';
   const signatureSelector = '.gmail_signature, [data-smartmail="gmail_signature"], [signature], [data-signature], .gmail_signature_prefix';
-  const toggleSelector = 'button, [role="button"]';
+  const toggleSelector = 'button, [role="button"], [role="link"], a';
+  const recipientContent = 'input, textarea, [role="option"], [email], [data-email], [data-hovercard-id]';
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"]';
   const senderSelector = '[data-recipient-type="from"], [name="from"], [aria-label="寄件者"], [aria-label="From" i], ' +
     '[aria-label^="寄件者："], [aria-label^="From:" i], [data-recipient-type="sender"]';
-  const auxiliarySelector = '[role="listbox"], [role="search"], [role="menu"], [role="tooltip"]';
+  const auxiliarySelector = '[role="listbox"], [role="search"], [role="menu"], [role="tooltip"], [role="status"], [role="alert"]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
   const fileSelector = '[download], [data-attachment-id], [data-filename]';
@@ -45,10 +46,20 @@
       copy.test(node.getAttribute(key) || ''));
   }
 
+  function copyToggle(node) {
+    if (!node || node.matches?.(recipientContent) || node.querySelector?.(recipientContent) ||
+        node.hasAttribute?.('name') || node.hasAttribute?.('data-recipient-type')) return false;
+    return [node.textContent, node.getAttribute('aria-label')].some(value =>
+      /^(?:新增\s*|Add\s+)?(?:副本|密件副本|Cc|Bcc)(?:\s*收件者)?(?:\s*\(Ctrl-Shift-[CB]\))?$/i
+        .test(value?.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').trim()));
+  }
+
   function labelText(node) {
-    if (!node || node.closest(toggleSelector)) return '';
+    if (!node || copyToggle(node.closest(toggleSelector))) return '';
     const label = node.cloneNode(true);
-    for (const child of label.querySelectorAll(toggleSelector + ', ' + chipSelector)) child.remove();
+    for (const child of label.querySelectorAll(toggleSelector + ', ' + chipSelector)) {
+      if (child.matches(chipSelector) || copyToggle(child)) child.remove();
+    }
     return label.textContent;
   }
 
@@ -56,7 +67,9 @@
     const labels = 'label, [role="rowheader"], td';
     const fields = '[name], [aria-label], [data-recipient-type], [title]';
     return [row, ...row.querySelectorAll(fields + ', ' + labels)]
-      .some(node => !node.closest?.(toggleSelector) &&
+      .some(node => !node.closest?.(auxiliarySelector + ', ' + senderSelector) &&
+        !node.matches?.('input[type="hidden"], input[type="search"]') &&
+        !copyToggle(node.closest?.(toggleSelector)) &&
         (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))));
   }
 
@@ -67,7 +80,8 @@
       const row = specific || input.closest('[role="row"], tr') || input.closest(rowSelector) || input.parentElement;
       if (!row || row === box || input.type === 'hidden' || input.disabled ||
           input.readOnly || (input.getClientRects && !visible(input)) ||
-          input.closest(auxiliarySelector + ', ' + senderSelector) ||
+          input.type === 'search' || input.closest(auxiliarySelector + ', ' + senderSelector) ||
+          /自動完成|autocomplete/i.test(input.getAttribute('aria-label') || '') ||
           (!specific && hasCopyField(row))) continue;
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
         .map(key => el.getAttribute(key) || ''));
@@ -109,7 +123,9 @@
       const explicit = node.getAttribute('email') != null ||
         node.getAttribute('data-email') != null || node.closest('[data-recipient-type], [name="to"], [name="cc"], [name="bcc"]');
       if (!inRow && !explicit && !option && node.getAttribute('data-hovercard-id') == null) continue;
-      if (!option && !explicit && node.closest(toggleSelector)) continue;
+      if (!explicit && !inRow && !option && node.getClientRects && !visible(node)) continue;
+      if (!option && !explicit && node.closest('button, [role="button"]')) continue;
+      if (!option && !explicit && copyToggle(node.closest(toggleSelector))) continue;
       if (!groups.has(chip)) groups.set(chip, new Set([chip]));
       groups.get(chip).add(node);
     }
@@ -151,9 +167,30 @@
       .map(([, addresses]) => addresses.values().next().value);
   }
 
+  function removeSignatureSeparator(signature) {
+    const blanks = [];
+    let previous = signature.previousSibling;
+    while (previous) {
+      const text = previous.textContent.replace(/[\u200b-\u200d]/g, '').trim();
+      if ((previous.nodeType !== 3 && !previous.matches?.('br, div, p')) ||
+          previous.querySelector?.(':not(br)')) return;
+      if (text === '--') {
+        previous.remove();
+        for (const blank of blanks) blank.remove();
+        return;
+      }
+      if (text) return;
+      blanks.push(previous);
+      previous = previous.previousSibling;
+    }
+  }
+
   function bodyContent(body) {
     const copy = body.cloneNode(true);
-    for (const node of copy.querySelectorAll(signatureSelector)) node.remove();
+    for (const node of copy.querySelectorAll(signatureSelector)) {
+      if (!node.matches?.('.gmail_signature_prefix')) removeSignatureSeparator(node);
+      node.remove();
+    }
     return copy;
   }
 
@@ -423,12 +460,20 @@
     const initial = await waitFor(() => {
       const target = findTo();
       if (target || expanded) return target;
-      const controls = [...box.querySelectorAll('label, [role="button"], [role="rowheader"], [aria-label]')]
-        .filter(node => /^(?:收件者|To)[:：]?$/i.test((node.getAttribute('aria-label') || node.textContent).trim()) &&
-          !node.matches('input, textarea') && visible(node));
-      if (controls.length === 1) {
+      const controls = [...box.querySelectorAll('label, [role="button"], [role="rowheader"], [aria-label], div, span')]
+        .filter(node => !node.matches('input, textarea') && !node.querySelector?.(recipientContent) &&
+          !node.closest?.(auxiliarySelector + ', ' + senderSelector + ', ' + bodySelector + ', ' + chipSelector + ', a, [role="link"]') &&
+          !hasCopyAttribute(node) &&
+          /^(?:收件者|To)[:：]?$/i.test((node.getAttribute('aria-label') || node.textContent).trim()) &&
+          visible(node));
+      const innermost = controls.filter(node => !controls.some(other => other !== node && node.contains?.(other)));
+      if (innermost.length === 1) {
+        const control = innermost[0];
+        const collapsed = control.closest?.('.aoD.hl');
+        const trigger = collapsed && box.contains(collapsed) && visible(collapsed) && !collapsed.querySelector(recipientContent)
+          ? collapsed : control;
         expanded = true;
-        controls[0].click();
+        trigger.click();
       }
       return null;
     }, missingTo);
@@ -791,8 +836,12 @@
         .then(result => {
           if (!result.sent) watcher = active;
           return { ok: true, ...result };
-        }, error => ({ ok: false, error: (current.stage ? 'Gmail ' + current.stage + '失敗。' : '') +
-          (error?.message || '請檢查 Gmail 撰寫視窗。') }))
+        }, error => {
+          const prefix = current.stage ? 'Gmail ' + current.stage + '失敗。' : '';
+          const reason = (typeof error === 'string' ? error : error?.message)?.trim();
+          return { ok: false, error: prefix + (reason && reason !== prefix ? reason :
+            '無法取得詳細原因，請檢查 Gmail 撰寫視窗後重試。') };
+        })
         .finally(() => { clearChunks(message.payload?.composeId); active = undefined; })
         .then(respond);
       return true;
