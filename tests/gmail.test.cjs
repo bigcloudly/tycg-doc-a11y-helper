@@ -467,7 +467,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   });
   globalThis.document = { createElement: template };
   for (const scenario of ['撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
-    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'comma-label', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const driveText = scenario === 'drive-text';
     const filenameText = driveText ? 'Google Drive link.txt' : '附件.txt';
@@ -563,6 +563,10 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         }
         chips.push({ closest: () => null, parentElement: row,
           getAttribute: key => {
+            if (scenario === 'comma-label') {
+              const separator = address.includes('?') ? '，' : ',';
+              return key === 'aria-label' ? '範例聯絡人' + separator + address : null;
+            }
             if (scenario === 'invalid-chip' && key === 'aria-label') return address;
             if (key === 'email') return scenario === 'invalid-chip' ? 'invalid' : address;
             return key === 'title' && scenario === 'title-copy' ? 'Bcc' : null;
@@ -824,7 +828,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       };
     }
     const action = compose({ newTab: scenario === 'new-tab', sendMode: auto ? 'auto' : 'draft', composeId: auto || manual ? 'sample' : undefined,
-      draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: ['a@example.com', 'b@example.com'],
+      draftVersion: 1, expectedAccount: 'alice-bob@example.com', sessionToken: 'test', title: '範例', html: '<b>內文</b>', recipients: [scenario === 'comma-label' ? 'a?b@example.com' : 'a@example.com', 'b@example.com'],
       attachments: scenario === 'empty-fail' ? [] : [{ name: filenameText, base64: 'YWJj', size: 3 }] }, page);
     if (auto || manual) {
       if (scenario === 'auto-other' || scenario === 'auto-initial-other') {
@@ -977,8 +981,13 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     assert.equal(previous.value, '舊草稿');
     assert.equal(subject.value, '範例');
     assert.equal(body.textContent, driveText ? 'Google Drive link' : '內文');
+    if (scenario === 'comma-label') {
+      assert.deepEqual(chips.map(chip => chip.getAttribute('aria-label')), [
+        '範例聯絡人，a?b@example.com', '範例聯絡人,b@example.com'
+      ]);
+    }
     const addresses = chips.map(chip => chip.getAttribute('email') || chip.getAttribute('data-hovercard-id'));
-    assert.deepEqual(addresses.filter(Boolean), ['a@example.com', 'b@example.com']);
+    if (scenario !== 'comma-label') assert.deepEqual(addresses.filter(Boolean), ['a@example.com', 'b@example.com']);
     assert.deepEqual(events, ['input', 'input', useInput ? 'change' : 'drop']);
     const [file] = (useInput ? input : body).files;
     assert.equal(file.name, filenameText);
@@ -1665,7 +1674,7 @@ test('公文 PDF 與手選附件預覽依內容命名，保留副檔名、消毒
   assert.equal(await helper.attachmentTitle(scanned, context.draft), '研習報名表');
   assert.equal(await helper.attachmentTitle(scanned), '');
   assert.equal(helper.documentAttachmentTitle('ATTACH3.pdf', {
-    attachmentCount: 2, sourceText: '????????????'
+    attachmentCount: 2, sourceText: '附件：一、系統操作說明 二、帳號開通流程'
   }), '');
   assert.equal(helper.documentAttachmentTitle(files[1].name, {
     attachmentCount: 2, sourceText: '附件：研習簡章（sample_ATTACH1.pdf）、報名表單（sample_ATTACH2.pdf）'

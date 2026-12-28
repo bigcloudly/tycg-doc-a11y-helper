@@ -135,8 +135,8 @@
         continue;
       }
       for (const node of nodes) {
-        for (const value of [node.getAttribute('title'), node.getAttribute('aria-label'), node.textContent]) {
-          for (const address of value?.match(/[^\s<>()??:;"]+@[a-z0-9.-]+/gi) || []) {
+        for (const value of [node.getAttribute('title'), node.getAttribute('aria-label'), node.getAttribute('data-name'), node.textContent]) {
+          for (const address of value?.match(/[^\s<>()，,:;"]+@[a-z0-9.-]+/gi) || []) {
             if (helper.validateEmail(address)) addresses.add(address.toLowerCase());
           }
         }
