@@ -1,18 +1,17 @@
 # 桃園公文小助手（公文無障礙轉換與附件下載）
 
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-安裝擴充功能-1b6f45?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/%E5%85%AC%E6%96%87%E7%84%A1%E9%9A%9C%E7%A4%99%E8%BD%89%E6%8F%9B%E8%88%87%E9%99%84%E4%BB%B6%E4%B8%8B%E8%BC%89/hkkjbcplbkbjlmbeihepolallemeamgo)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-專為桃園市各級學校行政人員設計的 Chrome／Edge 瀏覽器擴充功能（最新版 **v0.10.48**），協助將桃園市公文系統（`odis.tycg.gov.tw`／`edms.tycg.gov.tw`）的公文快速轉為無障礙 HTML、進行本機離線影像文字辨識（OCR）、自動命名下載與合併 PDF，並免切換分頁直接發佈與同步更新至學校網站及建立 Google 行事曆提醒。
+專為桃園市各級學校行政人員設計的 Chrome／Edge 瀏覽器擴充功能（客製化版 **v0.1.0**），協助將桃園市公文系統（`odis.tycg.gov.tw`／`edms.tycg.gov.tw`）的公文快速轉為無障礙 HTML、進行本機離線影像文字辨識（OCR）、自動命名下載與合併 PDF，並免切換分頁直接發佈與同步更新至學校網站及建立 Google 行事曆提醒。
 
 > **隱私與資安承諾**：本擴充功能不設有開發者伺服器，開發者**不會蒐集、追蹤或販售**任何公文或個人資料。所有無障礙轉換、PDF 合併（`pdf-lib`）與離線 OCR（`Tesseract.js`）皆於本機瀏覽器內執行；僅在使用者主動點擊對應按鈕時，才將使用者確認的內容傳送至其指定的學校網站、Google 行事曆、Gmail 或 Monica。詳見 [隱私權政策](docs/privacy.html) 與 [第三方開源元件授權說明](src/vendor/THIRD-PARTY-LICENSES.txt)。
 
 ---
 
-## 安裝方式（方案 A：商店版＋選配本機轉檔與 OCR 助手）
+## 安裝方式（擴充功能＋選配本機轉檔與 OCR 助手）
 
-### 步驟 1（必裝）：從 Chrome 線上應用程式商店一鍵安裝
-👉 **[前往 Chrome 線上應用程式商店安裝「公文無障礙轉換與附件下載」](https://chromewebstore.google.com/detail/%E5%85%AC%E6%96%87%E7%84%A1%E9%9A%9C%E7%A4%99%E8%BD%89%E6%8F%9B%E8%88%87%E9%99%84%E4%BB%B6%E4%B8%8B%E8%BC%89/hkkjbcplbkbjlmbeihepolallemeamgo)**
+### 步驟 1（必裝）：載入未封裝擴充功能
+從 [GitHub Releases](https://github.com/bigcloudly/tycg-doc-a11y-helper/releases) 下載並解壓縮，或依下方開發版步驟取得本機原始碼。開啟 Chrome 或 Edge 的擴充功能管理頁，啟用開發人員模式，選擇「載入未封裝項目」並指定含有 `manifest.json` 的資料夾。
 
 免安裝任何本機軟體即可直接使用完整核心功能：
 - **免切換分頁直接發佈與同步更新學校公告**（背景讀取標籤與可讀群組、所見即所得直接編輯、一鍵修正裸網址含短網址、自動排除內部批核合併檔防誤上傳、發佈後「一鍵同步更新已發佈公告」與「關閉視窗並一鍵簽辦」）
@@ -27,7 +26,7 @@
 2. 啟用 **Windows 10/11 內建繁中 OCR（`Windows.Media.Ocr`）**：海報圖片與掃描版 PDF 自動辨識標題重新命名，公告海報 OCR 更快速精準。
 3. 自動安全重用既有公文資料夾並保留 `_舊版` 備份。
 
-安裝方式：完整解壓縮後雙擊執行 `安裝本機轉檔助手.cmd`，商店版外掛即會自動串接，不需手動載入未封裝外掛。
+將壓縮檔完整解壓縮後，雙擊執行 `安裝本機轉檔助手.cmd`。
 
 ---
 
@@ -59,7 +58,7 @@ Windows 可雙擊 `scripts/pack-extension.cmd`，也可在專案根目錄執行 
 ### 載入開發版擴充功能
 1. 複製本倉庫：
    ```bash
-   git clone https://github.com/rilakkumagavin/tycg-doc-a11y-helper.git
+   git clone https://github.com/bigcloudly/tycg-doc-a11y-helper.git
    ```
 2. 在 Chrome／Edge 開啟 `chrome://extensions/`，啟用右上角「開發人員模式」。
 3. 按「載入未封裝項目」，選擇本專案根目錄（含 `manifest.json`）。
@@ -67,7 +66,7 @@ Windows 可雙擊 `scripts/pack-extension.cmd`，也可在專案根目錄執行 
 ### 執行自動化測試
 ```bash
 # 執行純 Node.js 單元測試（免安裝外部套件）
-node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs
+node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs tests/version-check.test.cjs
 
 # 執行 Python 附檔標題與 PDF 合併測試
 python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py -v
@@ -87,4 +86,6 @@ python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py -v
 ## 授權條款
 本專案以 **GNU General Public License v3.0 (GPL-3.0)** 釋出，詳見 [LICENSE](LICENSE)。第三方開源元件授權說明請見 [src/vendor/THIRD-PARTY-LICENSES.txt](src/vendor/THIRD-PARTY-LICENSES.txt)。
 
-設計・開發：青溪國小 Gavin Huang
+修改：光明國小 cloudly
+
+改編自原專案：青溪國小 Gavin Huang（https://github.com/rilakkumagavin/tycg-doc-a11y-helper）

@@ -1,4 +1,5 @@
-const QINGXI_DOWNLOAD_PAGE = 'https://sites.google.com/csps.tyc.edu.tw/shis-local/' + encodeURIComponent('公文助手-程式下載');
+const RELEASES_PAGE = 'https://github.com/bigcloudly/tycg-doc-a11y-helper/releases';
+const LATEST_RELEASE_API = 'https://api.github.com/repos/bigcloudly/tycg-doc-a11y-helper/releases/latest';
 let versionCheck;
 let versionCheckUntil = 0;
 
@@ -12,18 +13,43 @@ function compareQingxiVersions(left, right) {
   return 0;
 }
 
+function parseReleaseTag(tag) {
+  if (typeof tag !== 'string') return null;
+  return /^v?(\d{1,5}(?:\.\d{1,5}){1,3})$/.exec(tag)?.[1] ?? null;
+}
+
+function sanitizeReleaseUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return RELEASES_PAGE;
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol === 'https:' && url.origin === 'https://github.com' &&
+        url.pathname.startsWith('/bigcloudly/tycg-doc-a11y-helper/releases/')) {
+      return url.href;
+    }
+  } catch {
+    return RELEASES_PAGE;
+  }
+  return RELEASES_PAGE;
+}
+
 async function readQingxiVersion() {
-  const response = await fetch(QINGXI_DOWNLOAD_PAGE, {
-    credentials: 'omit', redirect: 'error', cache: 'no-cache', signal: AbortSignal.timeout(8000)
+  const response = await fetch(LATEST_RELEASE_API, {
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-cache',
+    headers: { Accept: 'application/vnd.github+json' },
+    signal: AbortSignal.timeout(8000)
   });
-  if (!response.ok) throw new Error('無法讀取下載頁');
-  const html = await response.text();
-  const visibleText = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<[^>]*>/g, '');
-  const versions = new Set([...visibleText.matchAll(/公文小助手_VERSION\s*=\s*v?(\d{1,5}\.\d{1,5}\.\d{1,5})(?![\d.])/g)].map(match => match[1]));
-  if (versions.size !== 1) throw new Error('下載頁沒有唯一的版本標記');
-  const latest = [...versions][0];
   const installed = chrome.runtime.getManifest().version;
-  return { installed, latest, available: compareQingxiVersions(latest, installed) > 0, url: QINGXI_DOWNLOAD_PAGE };
+  if (response.status === 404) {
+    return { installed, available: false, noRelease: true, url: RELEASES_PAGE };
+  }
+  if (!response.ok) throw new Error('無法讀取 GitHub Releases');
+  const data = await response.json();
+  const latest = parseReleaseTag(data?.tag_name);
+  if (data?.draft || data?.prerelease || !latest) throw new Error('無效的正式版本');
+  const url = sanitizeReleaseUrl(data?.html_url);
+  return { installed, latest, available: compareQingxiVersions(latest, installed) > 0, url };
 }
 
 function checkQingxiVersion() {
@@ -31,8 +57,19 @@ function checkQingxiVersion() {
     versionCheckUntil = Date.now() + 60 * 60 * 1000;
     versionCheck = readQingxiVersion().catch(() => {
       versionCheckUntil = Date.now() + 60 * 1000;
-      return { installed: chrome.runtime.getManifest().version, url: QINGXI_DOWNLOAD_PAGE, unavailable: true };
+      return { installed: chrome.runtime.getManifest().version, url: RELEASES_PAGE, unavailable: true };
     });
   }
   return versionCheck;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    RELEASES_PAGE, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
+    sanitizeReleaseUrl, readQingxiVersion, checkQingxiVersion,
+    resetVersionCheckCache: () => {
+      versionCheck = undefined;
+      versionCheckUntil = 0;
+    }
+  };
 }

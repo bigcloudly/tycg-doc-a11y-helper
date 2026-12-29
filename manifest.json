@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "桃園市公文無障礙轉換與附件下載@光明",
   "description": "擷取桃園市公文、產生公告 HTML 與下載附件，並填入學校網站公告的標題、內容、標籤與可讀群組。",
-  "version": "0.1",
+  "version": "0.1.0",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -18,7 +18,7 @@
   ],
   "host_permissions": [
     "https://monica.im/*",
-    "https://sites.google.com/*",
+    "https://api.github.com/repos/bigcloudly/tycg-doc-a11y-helper/*",
     "https://odis.tycg.gov.tw/*",
     "https://edms.tycg.gov.tw/*"
   ],

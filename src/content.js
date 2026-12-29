@@ -1,6 +1,6 @@
 const PANEL_ID = "tycg-accessibility-panel";
 const STATUS_ID = "tycg-accessibility-status";
-const EXTENSION_VERSION = "0.10.49";
+const EXTENSION_VERSION = typeof chrome !== "undefined" ? (chrome.runtime?.getManifest?.()?.version || "0.1.0") : "0.1.0";
 const STALE_PAGE_TEXT = "公文助手已更新，這個頁面仍在使用舊版。請先儲存尚未存檔的便簽，再按 F5 重新整理頁面。";
 const LOADED_EXTENSION_ID = typeof chrome === "undefined" ? undefined : chrome.runtime?.id;
 const DEFAULT_PROPOSAL_PHRASES = ['校內公告後文存。','公告周知後文存。','轉知所屬教師參酌辦理。','請相關處室依權責辦理。','依來文說明辦理。','擬予備查。','陳核後文存。'];
@@ -85,8 +85,9 @@ function init() {
     </div>
     <footer class="tycg-a11y-developer" aria-label="開發者資訊">
       <button type="button" id="tycg-a11y-panel-options">面板顯示設定</button>
-      <span class="tycg-a11y-school">青溪國小 <span lang="en">Qingxi Elementary School</span></span>
-      <span class="tycg-a11y-credit">設計・開發 <span aria-hidden="true">｜</span> <span class="tycg-a11y-author" lang="en">Gavin Huang</span></span>
+      <span class="tycg-a11y-school">光明國小 <span lang="en">GuangMing Elementary School</span></span>
+      <span class="tycg-a11y-credit">修改 <span aria-hidden="true">｜</span> <span class="tycg-a11y-author" lang="en">cloudly</span></span>
+      <span class="tycg-a11y-credit">改編自 <span aria-hidden="true">｜</span> <span class="tycg-a11y-author" lang="en">Gavin Huang</span></span>
     </footer>
     </div>
     </details>
@@ -141,7 +142,7 @@ function init() {
     .getElementById("tycg-a11y-monica")
     .addEventListener("click", openMonicaChatWithDocument);
   sendMessage({type:'CHECK_QINGXI_VERSION'}).then(result => {
-    if (!result?.available) return;
+    if (!result?.available || !(typeof result.url === 'string' && result.url.startsWith('https://github.com/bigcloudly/tycg-doc-a11y-helper/releases'))) return;
     const notice = document.getElementById('tycg-a11y-update');
     const link = notice?.querySelector('a');
     if (!link) return;
