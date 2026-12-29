@@ -1,5 +1,6 @@
 const RELEASES_PAGE = 'https://github.com/bigcloudly/tycg-doc-a11y-helper/releases';
-const LATEST_RELEASE_API = 'https://api.github.com/repos/bigcloudly/tycg-doc-a11y-helper/releases/latest';
+const REPO_API = 'https://api.github.com/repos/bigcloudly/tycg-doc-a11y-helper';
+const LATEST_RELEASE_API = REPO_API + '/releases/latest';
 let versionCheck;
 let versionCheckUntil = 0;
 
@@ -32,17 +33,30 @@ function sanitizeReleaseUrl(rawUrl) {
   return RELEASES_PAGE;
 }
 
-async function readQingxiVersion() {
-  const response = await fetch(LATEST_RELEASE_API, {
+function releaseFetchOptions() {
+  return {
     credentials: 'omit',
     redirect: 'error',
     cache: 'no-cache',
     headers: { Accept: 'application/vnd.github+json' },
     signal: AbortSignal.timeout(8000)
-  });
+  };
+}
+
+async function readQingxiVersion() {
+  const response = await fetch(LATEST_RELEASE_API, releaseFetchOptions());
   const installed = chrome.runtime.getManifest().version;
   if (response.status === 404) {
-    return { installed, available: false, noRelease: true, url: RELEASES_PAGE };
+    try {
+      const repoResponse = await fetch(REPO_API, releaseFetchOptions());
+      const repoData = repoResponse.ok && await repoResponse.json();
+      if (repoData && repoData.private === false) {
+        return { installed, available: false, noRelease: true, url: RELEASES_PAGE };
+      }
+    } catch {
+      // Network and JSON errors also leave the repository status unknown.
+    }
+    throw new Error('????????');
   }
   if (!response.ok) throw new Error('無法讀取 GitHub Releases');
   const data = await response.json();
@@ -66,7 +80,7 @@ function checkQingxiVersion() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    RELEASES_PAGE, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
+    RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
     sanitizeReleaseUrl, readQingxiVersion, checkQingxiVersion,
     resetVersionCheckCache: () => {
       versionCheck = undefined;

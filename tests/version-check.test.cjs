@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  RELEASES_PAGE, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
+  RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
   sanitizeReleaseUrl, readQingxiVersion, checkQingxiVersion, resetVersionCheckCache
 } = require('../src/version-check.js');
 
@@ -62,11 +62,22 @@ test('release checks and cache', async t => {
       url: RELEASES_PAGE + '/tag/' + tag_name
     });
   }
-  global.fetch = async () => new Response(null, { status: 404 });
+  const missingRelease = () => new Response(null, { status: 404 });
+  global.fetch = async api => {
+    if (api === LATEST_RELEASE_API) return missingRelease();
+    assert.equal(api, REPO_API);
+    return Response.json({ private: false });
+  };
   resetVersionCheckCache();
   assert.deepEqual(await checkQingxiVersion(), {
     installed, available: false, noRelease: true, url: RELEASES_PAGE
   });
+
+  for (const repoResponse of [missingRelease(), Response.json({ private: true })]) {
+    global.fetch = async api => api === REPO_API ? repoResponse : missingRelease();
+    resetVersionCheckCache();
+    assert.deepEqual(await checkQingxiVersion(), unavailable);
+  }
 
   for (const invalid of [{ draft: true }, { prerelease: true }, { tag_name: 'bad' }]) {
     global.fetch = async () => Response.json({ ...release, ...invalid });
