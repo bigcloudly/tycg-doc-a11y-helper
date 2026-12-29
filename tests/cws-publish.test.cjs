@@ -35,6 +35,12 @@ function fixture(t) {
 test('ZIP validation', async t => {
   const zip = fixture(t);
   const releaseDir = path.dirname(zip);
+  const bytes = fs.readFileSync(zip);
+  const expectedSha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  assert.deepEqual(readValidatedZip(zip, { releaseDir, expectedSha256 }), bytes);
+  for (const hash of ['bad', '0'.repeat(64)]) {
+    assert.throws(() => readValidatedZip(zip, { releaseDir, expectedSha256: hash }), /Invalid ZIP/);
+  }
   const options = { releaseDir };
   const wrong = path.join(releaseDir, 'item.zip');
   fs.copyFileSync(zip, wrong);
@@ -51,8 +57,9 @@ test('ZIP validation', async t => {
 });
 
 const oauth = { access_token: 'private-access' };
-const pending = { uploadState: 'IN_PROGRESS' };
-const done = { uploadState: 'SUCCEEDED' };
+const identity = { itemId: env.CWS_EXTENSION_ID, crxVersion: '1.2.3' };
+const pending = { ...identity, uploadState: 'IN_PROGRESS' };
+const done = { ...identity, uploadState: 'SUCCEEDED' };
 
 function submit(t, replies) {
   const fetchImpl = t.mock.fn(async () => Response.json(replies.shift()));
@@ -64,8 +71,8 @@ function submit(t, replies) {
   return { result, fetchImpl };
 }
 
-const polling = { lastAsyncUploadState: 'IN_PROGRESS' };
-for (const uploads of [ [done], [pending, polling, { lastAsyncUploadState: 'SUCCEEDED' }] ]) {
+const polling = { ...identity, lastAsyncUploadState: 'IN_PROGRESS' };
+for (const uploads of [ [done], [pending, polling, { ...identity, lastAsyncUploadState: 'SUCCEEDED' }] ]) {
   test('publish after ' + uploads.length + ' upload responses', async t => {
     const { result, fetchImpl } = submit(t, [oauth, ...uploads, { state: 'PENDING_REVIEW' }]);
     assert.deepEqual(await result, {
@@ -91,6 +98,9 @@ for (const [message, replies] of [
   ...[{}, ...['REJECTED', 'CANCELLED', 'ITEM_STATE_UNSPECIFIED', 'UNKNOWN'].map(state => ({ state }))]
     .map(reply => ['Publish failed', [oauth, done, reply]]),
   ['Upload failed', [oauth, { uploadState: 'FAILED' }]],
+  ['Upload failed', [oauth, { uploadState: 'SUCCEEDED', crxVersion: '1.2.3' }]],
+  ['Upload failed', [oauth, { uploadState: 'SUCCEEDED', itemId: env.CWS_EXTENSION_ID }]],
+  ['Upload failed', [oauth, pending, { lastAsyncUploadState: 'SUCCEEDED' }]],
   ['Upload failed', [oauth, { ...done, crxVersion: '1.2.4' }]],
   ['Upload failed', [oauth, { ...done, itemId: 'wrong' }]],
   ['Upload failed', [oauth, pending, done]],

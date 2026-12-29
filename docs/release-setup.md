@@ -31,4 +31,8 @@ $ `.venv\Scripts\python.exe scripts\release.py 0.2.1`
 
 ## 補送 v0.2.0
 
-缺少 Secrets 時，GitHub Release 仍會建立。補齊後進入 Actions → Release → Run workflow，選擇 manifest 版本為 0.2.0 的分支，確認對應 v0.2.0 原始碼。選擇 DEFAULT_PUBLISH（核准後自動發佈）或 STAGED_PUBLISH（核准後手動發佈），按 Run workflow。流程會重新打包並覆蓋同名附件，再送審。從執行摘要確認送件結果，審查進度請查看商店後台。
+缺少 Secrets 時仍會建立 GitHub Release。補齊後至 Actions → Release → Run workflow 手動執行 workflow_dispatch，選擇原版標籤 v0.2.0 或對應的 main 提交。選擇 DEFAULT_PUBLISH（核准後自動發佈）或 STAGED_PUBLISH（核准後手動發佈）。
+
+流程會核對提交屬於 main 歷史且標籤指向一致。同名資產僅在 SHA-256 完全相符時沿用補送，雜湊不符會中止且不覆蓋既有資產。請從執行摘要確認送件結果，並至商店後台查看審查進度。
+
+建議在 GitHub Repository Settings 設定保護 v* 標籤的規則，也可將商店 Secrets 放入需核准的 Environment 並讓 publish 工作使用該環境。

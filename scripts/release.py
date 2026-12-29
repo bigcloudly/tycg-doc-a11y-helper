@@ -104,16 +104,22 @@ def main():
 def prepare_release_files(run, manifest, readme, version, yes, message, plan, base_sha):
     originals = {path: path.read_bytes() for path in (manifest, readme)}
     files = ["manifest.json", "README.md"]
+    can_rollback = True
     staged = committed = False
     try:
         update_readme_version(readme, version)
         update_manifest_version(manifest, version)
         check_release(run, plan)
+        expected = {path: path.read_bytes() for path in (manifest, readme)}
         if not yes and input("確認發佈請輸入 y ").strip() != "y":
             return False
         if (run("git", "branch", "--show-current") != "main"
                 or run("git", "rev-parse", "HEAD") != base_sha):
+            can_rollback = False
             raise ValueError("Release branch or HEAD changed")
+        if {path: path.read_bytes() for path in (manifest, readme)} != expected:
+            can_rollback = False
+            raise ValueError("Release files changed")
         staged = True
         run("git", "add", *files)
         run("git", "diff", "--cached", "--check")
@@ -125,7 +131,7 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
         committed = True
         return True
     finally:
-        if not committed:
+        if not committed and can_rollback:
             for path, content in originals.items():
                 path.write_bytes(content)
             if staged:

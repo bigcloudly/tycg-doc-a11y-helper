@@ -82,7 +82,7 @@ jobs:
     needs: build
     permissions: { contents: write }
     concurrency:
-      group: "release-v${{ needs.build.outputs.version }}"
+      group: chrome-web-store-release
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -110,6 +110,11 @@ jobs:
           [[ "$ZIP_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
           echo "$ZIP_SHA256  release/$ZIP_NAME" | sha256sum -c -
 
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq '.status')
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "Commit is outside main history" >&2
+            exit 1
+          fi
           TAG="v$EXT_VERSION"
           ref="refs/tags/$TAG"
           tag_target() {
@@ -129,13 +134,14 @@ jobs:
             gh release create "$TAG" "release/$ZIP_NAME" --verify-tag --title "$TAG" --generate-notes
           else
             assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-            if grep -Fxq -- "$ZIP_NAME" <<< "$assets"; then
-              gh release download "$TAG" --pattern "$ZIP_NAME" --output "$RUNNER_TEMP/existing.zip"
-              echo "$ZIP_SHA256  $RUNNER_TEMP/existing.zip" | sha256sum -c -
-            else
+            if ! grep -Fxq -- "$ZIP_NAME" <<< "$assets"; then
               gh release upload "$TAG" "release/$ZIP_NAME"
             fi
           fi
+
+          gh release download "$TAG" --pattern "$ZIP_NAME" --output "$RUNNER_TEMP/verified.zip"
+          echo "$ZIP_SHA256  $RUNNER_TEMP/verified.zip" | sha256sum -c -
+          [[ "$(tag_target)" == "$GITHUB_SHA" ]] || exit 1
 
       - name: Submit to Chrome Web Store
         env:
@@ -145,6 +151,8 @@ jobs:
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
           ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CWS_EXPECTED_SHA256: ${{ needs.build.outputs.zip_sha256 }}
           CWS_EXPECTED_VERSION: ${{ needs.build.outputs.version }}
           CWS_PUBLISH_TYPE: ${{ inputs.publish_type || 'DEFAULT_PUBLISH' }}
         run: |
@@ -156,5 +164,13 @@ jobs:
             echo "Missing GitHub Secrets: ${missing[*]}" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          TAG="v$CWS_EXPECTED_VERSION"
+          ref="refs/tags/$TAG"
+          tag_target() {
+            local refs
+            refs=$(git ls-remote origin "$ref^{}" "$ref") || return 1
+            awk -v ref="$ref" '$2 == ref "^{}" { peeled=$1 } $2 == ref { base=$1 } END { print (peeled ? peeled : base) }' <<< "$refs"
+          }
+          [[ "$(tag_target)" == "$GITHUB_SHA" ]] || exit 1
           node scripts/cws-publish.cjs "release/$ZIP_NAME"
           echo "Submitted v$CWS_EXPECTED_VERSION to Chrome Web Store ($CWS_PUBLISH_TYPE)" >> "$GITHUB_STEP_SUMMARY"

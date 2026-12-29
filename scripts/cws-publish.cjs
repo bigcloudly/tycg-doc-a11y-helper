@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -26,7 +27,7 @@ function validateConfig(env) {
 const zipName = /^tycg-doc-a11y-helper-v(\d+\.\d+\.\d+)\.zip$/;
 
 function readValidatedZip(zipPath, { releaseDir = path.resolve(__dirname, '..', 'release'),
-  expectedVersion } = {}) {
+  expectedVersion, expectedSha256 } = {}) {
   const invalid = () => new Error('Invalid ZIP file');
   if (typeof zipPath !== 'string' || zipPath.split(/[\\/]/).includes('..')) throw invalid();
   const resolvedPath = path.resolve(zipPath);
@@ -45,8 +46,12 @@ function readValidatedZip(zipPath, { releaseDir = path.resolve(__dirname, '..', 
   const fd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size <= 0) throw invalid();
-    return fs.readFileSync(fd);
+    if (!stat.isFile() || stat.nlink > 1 || stat.size <= 0) throw invalid();
+    const buffer = fs.readFileSync(fd);
+    if (expectedSha256 !== undefined && expectedSha256 !== '' &&
+        (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256) ||
+         crypto.createHash('sha256').update(buffer).digest('hex') !== expectedSha256)) throw invalid();
+    return buffer;
   } finally {
     fs.closeSync(fd);
   }
@@ -96,8 +101,8 @@ async function uploadPackage(config, accessToken, zipBuffer, fetchImpl, expected
     body: zipBuffer
   }, 'Upload');
   if (data.uploadState === 'FAILED' ||
-      ('itemId' in data && data.itemId !== config.extensionId) ||
-      (expectedVersion !== undefined && 'crxVersion' in data && data.crxVersion !== expectedVersion))
+      (data.itemId !== config.extensionId) ||
+      (expectedVersion !== undefined && data.crxVersion !== expectedVersion))
     throw new Error('Upload failed');
   return data;
 }
@@ -115,7 +120,7 @@ async function waitForUploadReady(config, accessToken, initialUpload, fetchImpl,
     const data = await request(fetchImpl, endpoint(config, 'fetchStatus'), {
       method: 'GET', headers: { Authorization: 'Bearer ' + accessToken }
     }, 'Upload');
-    if ('itemId' in data && data.itemId !== config.extensionId) throw new Error('Upload failed');
+    if (data.itemId !== config.extensionId) throw new Error('Upload failed');
     const current = data.lastAsyncUploadState;
     if (current === 'SUCCEEDED') return current;
     if (current !== 'IN_PROGRESS') throw new Error('Upload failed');
@@ -136,9 +141,10 @@ async function publishItem(config, accessToken, fetchImpl) {
 }
 
 async function publishZipToChromeWebStore({ zipPath, env, fetchImpl = fetch, pollOptions,
-  releaseDir, expectedVersion = env.CWS_EXPECTED_VERSION }) {
+  releaseDir, expectedVersion = env.CWS_EXPECTED_VERSION,
+  expectedSha256 = env.CWS_EXPECTED_SHA256 }) {
   const config = validateConfig(env);
-  const zip = readValidatedZip(zipPath, { releaseDir, expectedVersion });
+  const zip = readValidatedZip(zipPath, { releaseDir, expectedVersion, expectedSha256 });
   const version = expectedVersion ?? zipName.exec(path.basename(zipPath))[1];
   const token = await exchangeAccessToken(config, fetchImpl);
   const upload = await uploadPackage(config, token, zip, fetchImpl, version);

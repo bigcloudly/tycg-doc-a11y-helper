@@ -11,7 +11,7 @@ from scripts.release import (
 
 class ReleaseTests(unittest.TestCase):
     def test_rollback(self):
-        for fail in (True, False, "branch", "head"):
+        for fail in (True, False, "branch", "head", "edit"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
                 manifest = Path(folder) / "manifest.json"
                 readme = Path(folder) / "README.md"
@@ -22,9 +22,15 @@ class ReleaseTests(unittest.TestCase):
                 run = Mock(side_effect=["feature" if fail == "branch" else "main",
                                         "changed" if fail == "head" else "base"])
                 args = (run, manifest, readme, "0.2.0", False, "", "", "base")
-                if fail in ("branch", "head"):
-                    with patch("scripts.release.check_release"), patch("builtins.input", return_value="y"):
-                        with self.assertRaisesRegex(ValueError, "branch or HEAD changed"):
+                if fail in ("branch", "head", "edit"):
+                    def confirm(prompt):
+                        manifest.write_bytes(b"external")
+                        originals.update({path: path.read_bytes() for path in originals})
+                        return "y"
+
+                    error = "files changed" if fail == "edit" else "branch or HEAD changed"
+                    with patch("scripts.release.check_release"), patch("builtins.input", side_effect=confirm):
+                        with self.assertRaisesRegex(ValueError, error):
                             prepare_release_files(*args)
                     self.assertNotIn(("git", "add", "manifest.json", "README.md"),
                                      [call.args for call in run.call_args_list])
