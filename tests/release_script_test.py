@@ -1,8 +1,10 @@
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
-from scripts.release import prepare_release_files
+from scripts.release import ROOT, prepare_release_files, run_cmd
 
 from scripts.release import (
     _atomic_write_utf8, parse_version, is_version_greater, update_manifest_version, update_readme_version
@@ -10,6 +12,15 @@ from scripts.release import (
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_run_cmd_utf8_env(self):
+        with patch("scripts.release.subprocess.run", wraps=subprocess.run) as run:
+            output = run_cmd([sys.executable, "-c", "print('中文打包完成')"], ROOT)
+
+        self.assertEqual(output, "中文打包完成")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+        self.assertEqual(env["PYTHONUTF8"], "1")
+
     def test_changed_original_before_write(self):
         for index in (1, 3):
             with self.subTest(index=index), TemporaryDirectory() as folder:

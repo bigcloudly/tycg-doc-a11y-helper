@@ -75,8 +75,9 @@ def update_readme_version(readme_path, new_version, expected_bytes=None):
 
 
 def run_cmd(args, cwd, input_bytes=None):
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(args, cwd=cwd, input=input_bytes, shell=False, check=True,
-                          stdout=subprocess.PIPE).stdout.decode("utf-8").strip()
+                          stdout=subprocess.PIPE, env=env).stdout.decode("utf-8").strip()
 
 
 def main():
