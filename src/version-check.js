@@ -56,7 +56,7 @@ async function readQingxiVersion() {
     } catch {
       // Network and JSON errors also leave the repository status unknown.
     }
-    throw new Error('????????');
+    throw new Error('無法確認 GitHub 倉庫是否公開');
   }
   if (!response.ok) throw new Error('無法讀取 GitHub Releases');
   const data = await response.json();
