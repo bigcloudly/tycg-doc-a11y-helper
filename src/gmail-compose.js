@@ -13,7 +13,9 @@
   const rowSelector = '[role="row"], tr, [data-recipient-type], [role="group"], [name="to"]';
   const senderSelector = '[data-recipient-type="from"], [name="from"], [aria-label="寄件者"], [aria-label="From" i], ' +
     '[aria-label^="寄件者："], [aria-label^="From:" i], [data-recipient-type="sender"]';
-  const auxiliarySelector = '[role="listbox"], [role="search"], [role="menu"], [role="tooltip"], [role="status"], [role="alert"]';
+  const auxiliarySelector = '[role="search"], [role="menu"], [role="tooltip"], [role="status"], [role="alert"]';
+  const listboxSelector = '[role="listbox"]';
+  const peoplekitSelector = 'input[peoplekit-id]';
   const chipSelector = '[email], [data-hovercard-id], [data-email]';
   const removeSelector = '[aria-label*="移除附件"], [aria-label*="Remove attachment" i], [data-tooltip*="移除附件"], [data-tooltip*="Remove attachment" i]';
   const fileSelector = '[download], [data-attachment-id], [data-filename]';
@@ -68,14 +70,25 @@
   }
 
   function hasVisibleRecipientContent(node) {
-    return [...(node.querySelectorAll?.(recipientContent) || [])].some(visible);
+    return [...(node.querySelectorAll?.(recipientContent) || [])].some(child => !isAuxiliary(child) && visible(child));
+  }
+
+  function isAuxiliary(node) {
+    if (node.closest?.(auxiliarySelector)) return true;
+    // PeopleKit 的收件列也是 listbox，巢狀建議選單仍須排除。
+    let listbox = node.closest?.(listboxSelector);
+    while (listbox) {
+      if (!listbox.querySelector?.(peoplekitSelector)) return true;
+      listbox = listbox.parentElement?.closest?.(listboxSelector);
+    }
+    return false;
   }
 
   function hasCopyField(row) {
     const labels = 'label, [role="rowheader"], td';
     const fields = '[name], [aria-label], [data-recipient-type], [title]';
     return [row, ...row.querySelectorAll(fields + ', ' + labels)]
-      .some(node => !node.closest?.(auxiliarySelector + ', ' + senderSelector) &&
+      .some(node => !isAuxiliary(node) && !node.closest?.(senderSelector) &&
         !node.matches?.('input[type="search"]') &&
         !copyToggle(node.closest?.(toggleSelector)) &&
         (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))) &&
@@ -89,16 +102,19 @@
     for (const input of box.querySelectorAll(recipientSelector)) {
       const specific = input.parentElement?.closest?.(toSelector);
       const shared = input.closest('[role="row"], tr');
-      const row = specific || (input.getAttribute('name') === 'to' && input.parentElement?.closest?.(rowSelector)) ||
+      const listbox = input.matches(peoplekitSelector) && input.closest(listboxSelector);
+      const row = specific || listbox || (input.getAttribute('name') === 'to' && input.parentElement?.closest?.(rowSelector)) ||
         shared || input.closest(rowSelector) || input.parentElement;
       if (!row || row === box || input.type === 'hidden' || input.disabled ||
           input.readOnly || (input.getClientRects && !visible(input)) ||
-          input.type === 'search' || input.closest(auxiliarySelector + ', ' + senderSelector) ||
+          input.type === 'search' || isAuxiliary(input) || input.closest(senderSelector) ||
           input.closest(copySelector) || input.closest(bodySelector) || input === box.querySelector(subjectSelector) ||
           input.closest('input[name="attach"], [role="option"]') ||
           /自動完成|autocomplete/i.test(input.getAttribute('aria-label') || '') ||
           hasCopyField(row) || (shared && shared !== row && shared !== box && hasCopyField(shared))) continue;
+      const explicitTo = listbox && /^(?:收件者|To)[:：]?$/i.test((input.getAttribute('aria-label') || '').trim());
       const labels = [input, row].flatMap(el => ['name', 'aria-label', 'data-recipient-type', 'title']
+        .filter(key => !(explicitTo && el === listbox && key === 'aria-label'))
         .map(key => el.getAttribute(key) || ''));
       const label = labelText(row.querySelector('label, [role="rowheader"], td:first-child'));
       const description = [...labels, label].join(' ');
@@ -107,9 +123,9 @@
     }
     const labeled = fields.filter(field => field.labeled);
     if (!labeled.length) {
-      return fields.length === 1 && fields[0].input.matches('input[peoplekit-id]') ? fields[0] : undefined;
+      return fields.length === 1 && fields[0].input.matches(peoplekitSelector) ? fields[0] : undefined;
     }
-    return labeled.find(({ input }) => input.matches('input[peoplekit-id]')) || labeled[0];
+    return labeled.find(({ input }) => input.matches(peoplekitSelector)) || labeled[0];
   }
 
   function rejectCopyChip(chip, box) {
@@ -131,7 +147,7 @@
     const chips = new Map();
     const groups = new Map();
     for (const node of box.querySelectorAll(addressSelector)) {
-      if (body.contains(node) || node.closest('input, textarea, ' + auxiliarySelector + ', ' + senderSelector)) continue;
+      if (body.contains(node) || isAuxiliary(node) || node.closest('input, textarea, ' + senderSelector)) continue;
       const option = node.closest('[role="option"]');
       const chip = option || node.parentElement?.closest?.(chipSelector) || node;
       const inRow = target?.row.contains(chip);
@@ -477,7 +493,7 @@
       if (target || expanded) return target;
       const controls = [...box.querySelectorAll('label, [role="button"], [role="rowheader"], [aria-label], div, span')]
         .filter(node => !node.matches('input, textarea') && !hasVisibleRecipientContent(node) &&
-          !node.closest?.(auxiliarySelector + ', ' + senderSelector + ', ' + bodySelector + ', ' + chipSelector + ', a, [role="link"]') &&
+          !isAuxiliary(node) && !node.closest?.(senderSelector + ', ' + bodySelector + ', ' + chipSelector + ', a, [role="link"]') &&
           !hasCopyAttribute(node) &&
           /^(?:收件者|To)[:：]?$/i.test((node.getAttribute('aria-label') || node.textContent).trim()) &&
           visible(node));
@@ -495,7 +511,7 @@
     const hasResidue = pending => [...box.querySelectorAll('input, textarea')].some(input => {
       if (!input.value || input === subject || input === pending || ['hidden', 'file', 'search'].includes(input.type) ||
           input.name === 'from' || input.getAttribute('data-recipient-type') === 'from' ||
-          input.closest?.(senderSelector + ', ' + auxiliarySelector)) return false;
+          isAuxiliary(input) || input.closest?.(senderSelector)) return false;
       const label = input.getAttribute('aria-label') || '';
       if (/搜尋|\bsearch\b|自動完成|autocomplete/i.test(label)) return false;
       if (hasCopyAttribute(input) || input.closest?.(copySelector)) return true;

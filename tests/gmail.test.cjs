@@ -467,12 +467,13 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
   });
   globalThis.document = { createElement: template };
   const sharedRows = ['shared-to', 'shared-cc-value', 'shared-cc-chip', 'shared-child-cc', 'shared-visible-cc', 'shared-visible-bcc'];
-  const gmailDom = [...sharedRows, 'gmail-text', 'gmail-div', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
+  const gmailDom = [...sharedRows, 'listbox-zh', 'listbox-en', 'gmail-text', 'gmail-div', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
   const existingDraft = ['body', 'existing', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
   for (const scenario of [...gmailDom, '撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
     'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'comma-label', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'hidden-copy', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const realDom = gmailDom.includes(scenario);
+    const nested = scenario.startsWith('listbox-');
     const shared = sharedRows.includes(scenario);
     const peoplekit = realDom || scenario === 'peoplekit';
     const driveText = scenario === 'drive-text';
@@ -594,6 +595,47 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       row.querySelectorAll = selector => [...query(selector), ...groups];
       row.contains = node => groups.includes(node) || groups.some(group => group.contains(node));
     }
+    let listbox, suggestion, hint, trigger;
+    if (nested) {
+      const english = scenario === 'listbox-en';
+      const label = english ? 'To' : '收件者';
+      const div = (role, aria, parentElement) => ({
+        tagName: 'DIV', parentElement, matches: () => false,
+        getAttribute: key => key === 'role' ? role : key === 'aria-label' ? aria : null,
+        closest(selector) {
+          return role && selector.includes('[role="' + role + '"]') ? this : parentElement?.closest(selector);
+        },
+        querySelector: () => null, querySelectorAll: () => [], getClientRects: () => [1]
+      });
+      const container = div(null, english ? label : null, div(null, null, div(null, null, div())));
+      listbox = div('listbox', english ? 'Search field' : '搜尋欄位', container);
+      listbox.querySelector = selector => selector === 'input[peoplekit-id]' ? recipient : null;
+      listbox.querySelectorAll = () => [recipient, ...chips];
+      listbox.contains = node => node === recipient || chips.includes(node);
+      recipient.parentElement = div('presentation', null, listbox);
+      recipient.closest = selector => recipient.parentElement.closest(selector);
+      recipient.type = 'text';
+      recipient.name = '';
+      recipient.getAttribute = key => ({ role: 'combobox', 'aria-label': label, 'peoplekit-id': 'to' })[key] ?? null;
+      assert.equal(recipient.getClientRects().length, 0);
+      trigger = english ? container : div(null, null, container);
+      trigger.textContent = label;
+      trigger.querySelectorAll = () => english ? [recipient, ...chips] : [];
+      trigger.click = () => { expanded = true; };
+      const popup = div('listbox', null, english ? listbox : container);
+      suggestion = div('option', label, popup);
+      suggestion.getAttribute = key => key === 'email' ? 'hint@example.com' : key === 'role' ? 'option' : null;
+      suggestion.textContent = label;
+      suggestion.click = () => assert.fail('誤點自動完成建議');
+      hint = { ...field(), value: 'hint', closest: popup.closest, matches: () => false,
+        getAttribute: key => key === 'aria-label' ? 'Cc' : null };
+      hint.getClientRects = () => [1];
+      popup.querySelectorAll = () => [suggestion, hint];
+      if (english) {
+        listbox.querySelectorAll = () => [recipient, ...chips, popup, suggestion, hint];
+        trigger.querySelectorAll = listbox.querySelectorAll;
+      }
+    }
     if (scenario === 'input-moved') recipient.focus = () => { recipient.getAttribute = () => 'Cc'; };
     recipient.dispatchEvent = event => {
       if (event.type === 'keydown' && event.key === 'Enter') {
@@ -609,6 +651,12 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         if (peoplekit) {
           const option = { parentElement: recipient.parentElement || row, closest: selector => selector === '[role="option"]' ? option : null,
             getAttribute: key => key === 'aria-label' ? '聯絡人 <' + address + '>' : null };
+          if (nested) {
+            assert.ok(expanded);
+            option.parentElement = listbox;
+            option.getAttribute = key => key === 'role' ? 'option' : key === 'aria-label' ? '聯絡人 <' + address + '>' : null;
+            option.closest = selector => selector === '[role="option"]' ? option : listbox.closest(selector);
+          }
           chips.push(option, { parentElement: option, closest: option.closest,
             getAttribute: key => key === 'data-hovercard-id' ? address : null });
           recipient.isConnected = false;
@@ -726,13 +774,14 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
         if (selector.includes('[name="from"]') && scenario.startsWith('from-')) {
           return [{ value: scenario === 'from-only' ? 'alice-bob@example.com' : 'other@example.com', getAttribute: () => null }];
         }
+        if (nested && selector.includes('[email]')) return [...chips, suggestion];
         if (selector.includes('[email]') && peoplekit) return [...chips,
           { closest: () => null, getClientRects: () => [], getAttribute: key => key === 'data-hovercard-id' ? 'hint@example.com' : null },
           { closest: selector => selector.includes('from') ? {} : null, getAttribute: () => 'sender@example.com' },
           { closest: selector => selector.includes('listbox') ? {} : null, getAttribute: () => 'hint@example.com' }];
         if (selector.includes('[email]')) return ['cc', 'bcc'].includes(scenario) && checks ?
           [...chips, { closest: () => null, getAttribute: () => 'extra@example.com' }] : chips;
-        if (selector === 'input, textarea') return [recipient, cc, bcc, subject, unnamed];
+        if (selector === 'input, textarea') return [recipient, cc, bcc, subject, unnamed, ...(nested ? [hint] : [])];
         if (selector === 'a[href]') {
           if (scenario === 'drive' && attached.length) {
             return [link, { getAttribute: () => 'https://DRIVE.GOOGLE.COM/file/1' }];
@@ -743,6 +792,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           if (!expanded && !realDom) return [];
           return peoplekit && !shared ? [recipient] : [cc, bcc, recipient];
         }
+        if (nested && selector.includes('div, span') && !expanded) return [trigger, listbox, suggestion];
         if (realDom && selector.includes('div, span') && !expanded) {
           const span = {
             textContent: '收件者', getAttribute: () => null, matches: () => false,
