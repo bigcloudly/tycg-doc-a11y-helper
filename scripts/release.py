@@ -1,0 +1,117 @@
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def parse_version(version):
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}", version
+    ):
+        raise ValueError("版本格式須為 X.Y.Z")
+    parts = tuple(map(int, version.split(".")))
+    if max(parts) > 65535:
+        raise ValueError("版本各段上限為 65535")
+    return parts
+
+
+def is_version_greater(new_ver, current_ver):
+    return parse_version(new_ver) > parse_version(current_ver)
+
+
+def update_manifest_version(manifest_path, new_version):
+    parse_version(new_version)
+    path = Path(manifest_path)
+    source = path.read_bytes().decode("utf-8-sig")
+    current = json.loads(source)["version"]
+    pattern = r'("version"\s*:\s*")' + re.escape(current) + '"'
+    updated, count = re.subn(pattern, lambda m: m[1] + new_version + '"', source)
+    if count != 1 or json.loads(updated)["version"] != new_version:
+        raise ValueError("無法唯一識別 manifest 版本")
+    path.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def update_readme_version(readme_path, new_version):
+    parse_version(new_version)
+    path = Path(readme_path)
+    source = path.read_bytes().decode("utf-8-sig")
+    updated, count = re.subn(
+        r"客製化版 \*\*v[0-9]+\.[0-9]+\.[0-9]+\*\*",
+        f"客製化版 **v{new_version}**", source
+    )
+    if not count:
+        raise ValueError("README.md 缺少版本標記")
+    path.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def run_cmd(args, cwd):
+    return subprocess.run(args, cwd=cwd, shell=False, check=True,
+                          stdout=subprocess.PIPE).stdout.decode("utf-8").strip()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("new_version", nargs="?", default=os.environ.get("RELEASE_VERSION"))
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--allow-same", action="store_true")
+    args = parser.parse_args()
+    version = args.new_version
+    parse_version(version)
+    tag = f"v{version}"
+
+    def run(*command):
+        return run_cmd(list(command), ROOT)
+
+    if run("git", "branch", "--show-current") != "main" or run("git", "status", "--porcelain"):
+        raise ValueError("請先切換至乾淨的 main")
+    manifest = ROOT / "manifest.json"
+    readme = ROOT / "README.md"
+    current = json.loads(manifest.read_text(encoding="utf-8-sig"))["version"]
+    if not is_version_greater(version, current) and not (args.allow_same and version == current):
+        raise ValueError("版本須高於目前版本，同版補發請加 --allow-same")
+    if run("git", "tag", "-l", tag) or run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"):
+        raise ValueError(f"標籤已存在 {tag}")
+
+    message = f"chore: 發佈 {tag}"
+    plan = f"Commit {message}\nTag {tag}\nPush origin main {tag}"
+    if args.dry_run:
+        print(f"{current} → {version}\n更新 manifest.json 與 README.md，檢查 JS、執行測試並打包")
+        print(plan)
+        return
+
+    update_readme_version(readme, version)
+    update_manifest_version(manifest, version)
+    for file in sorted((ROOT / "src").glob("*.js")):
+        run("node", "--check", str(file))
+    run("node", "--check", "scripts/cws-publish.cjs")
+    run("node", "--test", "tests/attachment-title-js.test.cjs",
+        "tests/announcement-background.test.cjs", "tests/archive.test.cjs",
+        "tests/attachments.test.cjs", "tests/monica.test.cjs", "tests/gmail.test.cjs",
+        "tests/archive-pager.test.cjs", "tests/version-check.test.cjs", "tests/cws-publish.test.cjs")
+    run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "*_test.py", "-v")
+    print(run(sys.executable, "scripts/pack_extension.py"))
+    print(run("git", "diff", "--stat"))
+    print(plan)
+    if not args.yes and input("確認發佈請輸入 y ").strip() != "y":
+        return
+    files = ["manifest.json", "README.md"]
+    run("git", "add", *files)
+    run("git", "diff", "--cached", "--check")
+    if run("git", "diff", "--cached", "--name-only"):
+        run("git", "commit", "-m", message, "--", *files)
+    run("git", "tag", "-a", tag, "-m", f"Release {tag}")
+    run("git", "push", "origin", "main", tag)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError, EOFError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)

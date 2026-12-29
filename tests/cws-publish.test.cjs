@@ -1,0 +1,85 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { validateConfig, validateZipPath, publishZipToChromeWebStore } =
+  require('../scripts/cws-publish.cjs');
+
+const env = {
+  CWS_PUBLISHER_ID: '00000000-0000-0000-0000-000000000000',
+  CWS_EXTENSION_ID: 'a'.repeat(32),
+  CWS_CLIENT_ID: 'client',
+  CWS_CLIENT_SECRET: 'private-secret',
+  CWS_REFRESH_TOKEN: 'private-refresh'
+};
+
+test('configuration validates keys without exposing values', () => {
+  assert.equal(validateConfig(env).publishType, 'DEFAULT_PUBLISH');
+  for (const [key, value] of Object.entries({
+    CWS_CLIENT_SECRET: undefined, CWS_CLIENT_ID: ' ', CWS_REFRESH_TOKEN: '',
+    CWS_PUBLISHER_ID: 'private-secret', CWS_EXTENSION_ID: 'q'.repeat(32),
+    CWS_PUBLISH_TYPE: 'private-refresh'
+  })) {
+    assert.throws(() => validateConfig({ ...env, [key]: value }), { message: key });
+  }
+});
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cws-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const zip = path.join(dir, 'item.zip');
+  fs.writeFileSync(zip, 'test');
+  return zip;
+}
+
+test('ZIP validation', t => {
+  const zip = fixture(t);
+  assert.throws(() => validateZipPath(zip + '.missing.zip'));
+  assert.throws(() => validateZipPath(__filename));
+  validateZipPath(zip);
+  fs.truncateSync(zip);
+  assert.throws(() => validateZipPath(zip));
+});
+
+const oauth = { access_token: 'private-access' };
+const pending = { uploadState: 'IN_PROGRESS' };
+const done = { uploadState: 'SUCCEEDED' };
+
+function submit(t, replies) {
+  const fetchImpl = t.mock.fn(async () => Response.json(replies.shift()));
+  const result = publishZipToChromeWebStore({
+    zipPath: fixture(t), env, fetchImpl,
+    pollOptions: { maxAttempts: 2, sleep: async () => {} }
+  });
+  return { result, fetchImpl };
+}
+
+for (const uploads of [ [done], [pending, pending, { lastAsyncUploadState: 'SUCCEEDED' }] ]) {
+  test('publish after ' + uploads.length + ' upload responses', async t => {
+    const { result, fetchImpl } = submit(t, [oauth, ...uploads, { state: 'PENDING_REVIEW' }]);
+    assert.deepEqual(await result, {
+      uploadState: 'SUCCEEDED', publishState: 'PENDING_REVIEW', itemId: env.CWS_EXTENSION_ID
+    });
+    const calls = fetchImpl.mock.calls;
+    assert.equal(calls.length, uploads.length + 2);
+    assert.equal(calls[0].arguments[1].body.get('grant_type'), 'refresh_token');
+    assert.match(calls[1].arguments[0], /:upload$/);
+    assert.equal(calls[1].arguments[1].headers.Authorization, 'Bearer private-access');
+    for (const call of calls.slice(2, -1)) assert.match(call.arguments[0], /:fetchStatus$/);
+    assert.match(calls.at(-1).arguments[0], /:publish$/);
+    assert.deepEqual(JSON.parse(calls.at(-1).arguments[1].body), { publishType: 'DEFAULT_PUBLISH' });
+  });
+}
+
+for (const [message, replies] of [
+  ['OAuth failed', [{ error: 'private-secret' }]],
+  ['Upload failed', [oauth, { uploadState: 'FAILED' }]],
+  ['Upload timeout', [oauth, pending, pending, pending]]
+]) {
+  test(message, async t => {
+    const count = replies.length;
+    const { result, fetchImpl } = submit(t, replies);
+    await assert.rejects(result, { message });
+    assert.equal(fetchImpl.mock.callCount(), count);
+  });
+}

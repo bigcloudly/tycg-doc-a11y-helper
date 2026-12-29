@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_type:
+        type: choice
+        options: [DEFAULT_PUBLISH, STAGED_PUBLISH]
+        default: DEFAULT_PUBLISH
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JS syntax and unit tests
+        run: |
+          for f in src/*.js scripts/cws-publish.cjs; do node --check "$f"; done
+          node - src/*.js src/*.html src/*.css tests/*.cjs tests/*.py scripts/*.cjs docs/*.md .env.example scripts/*.py scripts/*.cmd .github/workflows/*.yml manifest.json README.md ROADMAP.md AGENTS.md HANDOFF.md <<'NODE'
+          const { readFileSync } = require('node:fs');
+          const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+          for (const file of process.argv.slice(2)) {
+            try {
+              if (decoder.decode(readFileSync(file)).startsWith('\uFEFF')) {
+                throw new Error('UTF-8 BOM');
+              }
+            } catch (error) {
+              console.error(file, error.message);
+              process.exitCode = 1;
+            }
+          }
+          NODE
+          node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs tests/version-check.test.cjs tests/cws-publish.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python attachment title and PDF merge tests
+        run: |
+          pip install pypdf
+          python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/release_script_test.py -v
+      - name: Check version and pack
+        run: |
+          EXT_VERSION=$(python -c 'import json; from scripts.release import parse_version; v=json.load(open("manifest.json", encoding="utf-8"))["version"]; parse_version(v); print(v)')
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$EXT_VERSION" ]]; then
+            echo "Tag does not match manifest version"
+            exit 1
+          fi
+          python scripts/pack_extension.py
+          echo "EXT_VERSION=$EXT_VERSION" >> "$GITHUB_ENV"
+          echo "ZIP_PATH=release/tycg-doc-a11y-helper-v$EXT_VERSION.zip" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="v$EXT_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ZIP_PATH" --clobber
+          else
+            gh release create "$tag" "$ZIP_PATH" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+          fi
+
+      - name: Submit to Chrome Web Store
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_PUBLISH_TYPE: ${{ inputs.publish_type || 'DEFAULT_PUBLISH' }}
+        run: |
+          missing=()
+          for key in CWS_PUBLISHER_ID CWS_EXTENSION_ID CWS_CLIENT_ID CWS_CLIENT_SECRET CWS_REFRESH_TOKEN; do
+            if [[ -z "${!key}" ]]; then missing+=("$key"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "缺少 ${missing[*]}。設定 GitHub Secrets 後，請手動執行 Release（workflow_dispatch）補送審。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node scripts/cws-publish.cjs "$ZIP_PATH"
+          echo "v$EXT_VERSION 已送交 Chrome Web Store 審查（$CWS_PUBLISH_TYPE）。" >> "$GITHUB_STEP_SUMMARY"
