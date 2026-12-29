@@ -1,5 +1,5 @@
-目前階段：Step 3 → Step 4｜已為 scripts/release.py run_cmd 補齊 PYTHONUTF8=1 與 PYTHONIOENCODING=utf-8 並通過 8 項測試與本機 Commit，進入最終唯讀複審
-剛完成項目：於 run_cmd 明確設定子程序 UTF-8 環境變數並實測中文解碼通過（test_run_cmd_utf8_env），維持 UTF-8 無 BOM
-關鍵檔案與目標函式：scripts/release.py（run_cmd）；tests/release_script_test.py
-待辦事項／已知限制：待 Codex 全新唯讀 Session 複審最新 HEAD 回覆 LGTM 後，執行合併前全量回歸、本機打包 v0.2.0.zip 與 Edge 冒煙測試
-建議下一棒代理與分支名稱：Codex（唯讀複審，low.config.toml）｜分支：feat/release-automation-v0.2.0
+目前階段：Step 3 → Step 4｜已完成 Gmail 圖片附件離線 OCR 與公文內文備援命名實作及測試，進入唯讀審查
+剛完成項目：更新 src/gmail.html 載入離線 Tesseract.js；擴充 src/gmail-helper.js 支援圖片格式辨識與公文內文多格式配對；更新 src/gmail.js 支援本機 /ocr-file 優先、離線 Tesseract.js 備援與草稿切換隔離；補齊 tests/gmail.test.cjs（35 項全數通過）
+關鍵檔案與目標函式：src/gmail.html；src/gmail-helper.js（isImageAttachment, canIdentifyTitle, attachmentTitle, documentAttachmentTitle）；src/gmail.js（refreshAttachmentNames, OCR 輔助）；tests/gmail.test.cjs
+待辦事項／已知限制：待 Codex 全新唯讀 Session 審查 git diff main...HEAD 並確認無安全或邊界風險
+建議下一棒代理與分支名稱：Codex（唯讀審查，low.config.toml）｜分支：feat/gmail-image-attachment-title

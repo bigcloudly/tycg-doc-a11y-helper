@@ -3,6 +3,82 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 const helper = require('../src/gmail-helper.js');
+
+test('圖片標題優先採用 OCR，無結果時依檔名或編號配對公文說明', async () => {
+  const draft = {
+    attachmentCount: 2,
+    sourceText: '活動海報（sample_ATTACH1.jpg），附件2：報名簡章.PNG'
+  };
+  const file = { name: 'sample_ATTACH1.JPG' };
+  assert.equal(helper.documentAttachmentTitle(file.name, draft), '活動海報');
+  assert.equal(helper.documentAttachmentTitle('sample_ATTACH2.png', draft), '報名簡章');
+  for (const ext of ['jpg', 'JPEG', 'png', 'WEBP', 'gif', 'BMP']) {
+    assert.ok(helper.canIdentifyTitle('sample.' + ext));
+  }
+  for (const result of ['研習簡章', { text: '研習簡章', lines: [] }, { lines: ['研習簡章'] }]) {
+    assert.equal(await helper.attachmentTitle(file, draft, { recognizeImage: async () => result }), '研習簡章');
+  }
+  assert.equal(await helper.attachmentTitle(file, draft), '活動海報');
+  for (const recognizeImage of [async () => '', async () => { throw new Error('OCR'); }]) {
+    assert.equal(await helper.attachmentTitle(file, draft, { recognizeImage }), '活動海報');
+  }
+});
+
+test('圖片預覽只辨識已選附件，保留副檔名並忽略舊草稿結果', async () => {
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  const [first, second, internal] = ['sample.jpg', 'sample.PNG', 'sample_批核.jpg']
+    .map(name => ({ name, size: 1 }));
+  const manual = new File(['x'], 'manual.jpg');
+  const files = [first, second, internal];
+  const captions = new Map(files.map(file => [file, { caption: {}, suffix: '' }]));
+  const reads = [];
+  const recognized = [];
+  const elements = {
+    'manual-files': { files: [manual] },
+    'manual-names': { replaceChildren() {} }
+  };
+  let release;
+  let started;
+  const waiting = new Promise(resolve => { started = resolve; });
+  const context = vm.createContext({
+    GmailHelper: helper, archive: { files, captions }, draft: {}, status: {}, maxAttachmentMb: 25,
+    $: id => elements[id], document: { createElement: () => ({}) }, updateSummary() {},
+    checked: () => [first.name, second.name],
+    readArchiveFile: async file => { reads.push(file); return file; },
+    chrome: { runtime: { getURL: path => path } },
+    Tesseract: { createWorker: async () => ({
+      async recognize(file) {
+        recognized.push(file);
+        if (recognized.length === 4) {
+          started();
+          await new Promise(resolve => { release = resolve; });
+          return { data: { text: '過期海報' } };
+        }
+        return { data: { text: '研習/活動海報' } };
+      }
+    }) }
+  });
+  vm.runInContext(source.slice(source.indexOf('let titleCache'), source.indexOf('async function sendComposeChunks')), context);
+  await context.refreshAttachmentNames();
+  assert.deepEqual(reads, [first, second]);
+  assert.deepEqual(recognized, [first, second, manual]);
+  const names = vm.runInContext('previewNames', context);
+  assert.equal(names.get(first), '研習_活動海報.jpg');
+  assert.equal(names.get(second), '研習_活動海報.PNG');
+  assert.equal(names.get(manual), '研習_活動海報_2.jpg');
+  assert.equal(captions.get(internal).caption.textContent, internal.name);
+  vm.runInContext('titleCache = new WeakMap()', context);
+  const stale = context.refreshAttachmentNames();
+  await waiting;
+  context.draft = {};
+  context.archive = { files: [], captions: new Map() };
+  elements['manual-files'].files = [];
+  await context.refreshAttachmentNames();
+  release();
+  await stale;
+  assert.equal(vm.runInContext('previewNames.size', context), 0);
+  assert.equal(recognized.length, 4);
+});
 const { compose } = require('../src/gmail-compose.js');
 
 test('無文號公文附件隔離與缺少識別時拒絕讀取', async () => {

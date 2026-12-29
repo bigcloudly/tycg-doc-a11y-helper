@@ -327,7 +327,7 @@ async function helperRequest(path, body) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
   });
-  if (!response.ok) throw new Error('本機助手無法讀取公文附件。');
+  if (!response.ok) throw new Error('本機助手無法讀取公文附件。', { cause: response.status });
   return response.json();
 }
 
@@ -406,9 +406,66 @@ function renderFiles(result) {
 let titleCache = new WeakMap();
 let previewVersion = 0;
 let previewNames;
+let tesseractWorkerPromise;
+
+async function recognizeImage(file, archived, current, encoded) {
+  const folder = archived && archive.folder;
+  const message = '正在辨識圖片附件標題…';
+  if (!current()) return;
+  status.textContent = message;
+  try {
+    if (folder) {
+      const expected = await approvedFolder(draft);
+      if (!current()) return;
+      GmailHelper.validateHelperListResponse({ ok: true, folder, files: [] }, expected);
+      GmailHelper.normalizeAndCheckFolderPath(folder, file.name);
+      try {
+        const result = await helperRequest('ocr-file', { folder, filename: file.name });
+        return result?.ok === true ? result : undefined;
+      } catch (error) {
+        if (!(error instanceof TypeError || error.name === 'TimeoutError' ||
+            error.name === 'AbortError' || error.cause === 404)) throw error;
+      }
+    }
+    if (!current()) return;
+    const source = encoded || (archived ? await readArchiveFile(file, folder) : file);
+    if (!current()) return;
+    const image = source.base64 === undefined ? source :
+      new Blob([Uint8Array.from(atob(source.base64), char => char.charCodeAt(0))]);
+    if (!tesseractWorkerPromise) {
+      const base = chrome.runtime.getURL('src/vendor/tesseract');
+      tesseractWorkerPromise = Tesseract.createWorker('chi_tra', 1, {
+        workerBlobURL: false,
+        workerPath: base + '/worker.min.js',
+        corePath: base + '/tesseract-core-lstm.wasm.js',
+        langPath: base,
+        gzip: true
+      });
+    }
+    const pending = tesseractWorkerPromise;
+    try {
+      const worker = await pending;
+      if (!current()) return;
+      const result = await worker.recognize(image);
+      return result.data.text;
+    } catch (error) {
+      if (pending === tesseractWorkerPromise) {
+        tesseractWorkerPromise = undefined;
+        pending.then(worker => worker.terminate()).catch(() => {});
+      }
+      throw error;
+    }
+  } finally {
+    if (current() && status.textContent === message) status.textContent = '';
+  }
+}
 
 async function refreshAttachmentNames() {
   const version = ++previewVersion;
+  const previewDraft = draft;
+  const previewArchive = archive;
+  const current = () => version === previewVersion && draft === previewDraft && archive === previewArchive;
+  if (status.textContent === '正在辨識圖片附件標題…') status.textContent = '';
   previewNames = undefined;
   updateSummary();
   const manual = [...$('manual-files').files];
@@ -423,6 +480,14 @@ async function refreshAttachmentNames() {
     if (file.size > GmailHelper.maxBytesForMb(maxAttachmentMb) || !GmailHelper.canIdentifyTitle(file.name)) {
       titles.set(file, '');
       continue;
+    }
+    if (GmailHelper.isImageAttachment(file.name) && !cache.has(file)) {
+      const archived = archive.captions?.has(file);
+      const title = await GmailHelper.attachmentTitle(file, archived ? draft : undefined, {
+        recognizeImage: () => recognizeImage(file, archived, current)
+      });
+      if (!current()) return;
+      cache.set(file, title);
     }
     if (!cache.has(file)) {
       const identify = async () => {
@@ -699,8 +764,18 @@ $('compose').onclick = async () => {
     if (attachments.length) {
       const titles = [];
       for (const [index, item] of attachments.entries()) {
-        titles.push(await GmailHelper.attachmentTitle(item, index < files.length ? draft : undefined));
+        const archived = index < files.length;
+        const file = selected[index];
+        const current = () => {
+          if (read !== sessionRead || queuedDraft || queuedReopen) return false;
+          return archived ? checked('archive-files').includes(file.name) :
+            [...$('manual-files').files].includes(file);
+        };
+        titles.push(await GmailHelper.attachmentTitle(item, archived ? draft : undefined, {
+          recognizeImage: () => recognizeImage(file, archived, current, item)
+        }));
         checkDraft();
+        if (GmailHelper.isImageAttachment(item.name) && !current()) throw new Error(updated);
       }
       const outgoing = GmailHelper.attachmentNames(attachments, titles);
       if (!previewNames || selected.some((file, index) => previewNames.get(file) !== outgoing[index])) {

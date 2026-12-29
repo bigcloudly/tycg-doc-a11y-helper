@@ -108,14 +108,31 @@ var GmailHelper = (() => {
     return name;
   }
 
-  function canIdentifyTitle(name) {
-    return /\.(?:pdf|docx|xlsx|odt|ods|pptx|txt)$/i.test(name);
+  function isImageAttachment(name) {
+    return /\.(?:jpe?g|png|webp|gif|bmp)$/i.test(name);
   }
 
-  async function attachmentTitle(file, draft) {
+  function canIdentifyTitle(name) {
+    return isImageAttachment(name) || /\.(?:pdf|docx|xlsx|odt|ods|pptx|txt)$/i.test(name);
+  }
+
+  async function attachmentTitle(file, draft, options = {}) {
     if (!canIdentifyTitle(file.name)) return '';
     const extractor = typeof module !== 'undefined' && module.exports
       ? require('./attachment-title.js') : QingxiAttachmentTitle;
+    if (isImageAttachment(file.name)) {
+      if (typeof options.recognizeImage === 'function') {
+        try {
+          const result = await options.recognizeImage(file);
+          const text = typeof result === 'string' ? result : result?.text || result?.lines?.join('\n');
+          const title = extractor.extractContentHeading(text);
+          if (title) return title;
+        } catch {
+          // OCR ??????????????????
+        }
+      }
+      return documentAttachmentTitle(file.name, draft);
+    }
     const bytes = file.base64 === undefined ? new Uint8Array(await file.arrayBuffer())
       : Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
     const title = await extractor.extractAttachmentTitleFromBytes(bytes, file.name);
@@ -123,7 +140,9 @@ var GmailHelper = (() => {
   }
 
   function documentAttachmentTitle(name, draft) {
-    const number = name.match(/(?:^|_)(?:ATTACH|附件)(\d+)\.pdf$/i);
+    const extension = name.match(/\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|txt|csv|jpe?g|png|webp|gif|bmp)$/i);
+    if (!extension) return '';
+    const number = name.slice(0, -extension[0].length).match(/(?:^|_)(?:ATTACH|附件)(\d+)$/i);
     if (!number || !draft || !Number.isSafeInteger(draft.attachmentCount)) return '';
     const count = draft.attachmentCount;
     const index = Number(number[1]) - 1;
@@ -133,15 +152,16 @@ var GmailHelper = (() => {
       .replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ');
     const descriptions = new Set();
     const add = value => {
-      const title = value.trim().replace(/^(?:檢附|檢送|附上|附件\s*[0-9０-９]*\s*[：:])\s*/, '')
-        .replace(/\.pdf$/i, '').trim();
+      const label = value.trim().replace(/^(?:檢附|檢送|附上|附件\s*[0-9０-９]*\s*[：:])\s*/, '');
+      const title = label.toLowerCase().endsWith(extension[0].toLowerCase())
+        ? label.slice(0, -extension[0].length).trim() : label;
       if (title.length >= 4 && title.length <= 100 && /[\u4e00-\u9fff]/.test(title) &&
           !/[：:。；@]|如主旨|如說明|詳主旨|詳說明|如附件|^請|^詳|^相關資料$/.test(title)) {
         descriptions.add(title);
       }
     };
     for (const part of body.split(/[\n；;。]/)) {
-      for (const pair of part.matchAll(/(?:^|[，,、])\s*([^，,、；;()（）]{1,140})[（(]\s*([^()（）]{1,255}\.pdf)\s*[）)]/gi)) {
+      for (const pair of part.matchAll(/(?:^|[，,、])\s*([^，,、；;()（）]{1,140})[（(]\s*([^()（）]{1,255})\s*[）)]/gi)) {
         if (pair[2].replace(/\s/g, '').toLowerCase() === name.toLowerCase()) add(pair[1]);
       }
       for (const numbered of part.matchAll(/(?:^|[，,、])\s*附件\s*([0-9０-９]+)\s*[：:、.．]\s*([^，,、（(]+)/g)) {
@@ -398,7 +418,7 @@ var GmailHelper = (() => {
 
   return { validateEmail, normalizeExpectedGmailAccount, matchesExpectedGmailAccount, parseAdhocEmails, parseRecipientsJson, mergeRecipients, isDefaultGmailAttachment,
     isInternalApprovalFile, checkTotalAttachmentBytes, validateArchiveFolder, isDefaultGmailTab, isDefaultInboxAlias,
-    checkFilename, canIdentifyTitle, attachmentTitle, documentAttachmentTitle, attachmentNames, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
+    checkFilename, isImageAttachment, canIdentifyTitle, attachmentTitle, documentAttachmentTitle, attachmentNames, normalizeAndCheckFolderPath, validateHelperListResponse, validateHelperReadResponse,
     normalizeAccountIndex, normalizeSendMode, normalizeMaxAttachmentMb, maxBytesForMb, estimateMimeBytes,
     isGmailTabForAccount, checkSendSize, validateAccountIndex, buildGmailComposeUrl, sanitizeHtml, maxBytes };
 })();
