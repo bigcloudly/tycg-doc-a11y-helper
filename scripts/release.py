@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,8 +49,8 @@ def update_readme_version(readme_path, new_version):
     path.write_text(updated, encoding="utf-8", newline="\n")
 
 
-def run_cmd(args, cwd):
-    return subprocess.run(args, cwd=cwd, shell=False, check=True,
+def run_cmd(args, cwd, input_bytes=None):
+    return subprocess.run(args, cwd=cwd, input=input_bytes, shell=False, check=True,
                           stdout=subprocess.PIPE).stdout.decode("utf-8").strip()
 
 
@@ -66,8 +65,8 @@ def main():
     parse_version(version)
     tag = f"v{version}"
 
-    def run(*command):
-        return run_cmd(list(command), ROOT)
+    def run(*command, input_bytes=None):
+        return run_cmd(list(command), ROOT, input_bytes=input_bytes)
 
     if run("git", "branch", "--show-current") != "main" or run("git", "status", "--porcelain"):
         raise ValueError("請先切換至乾淨的 main")
@@ -102,8 +101,8 @@ def main():
         f"{tag_ref}:{tag_ref}")
 
 
-def git_blob_oid(data):
-    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
+def git_blob_oid(run, name, data):
+    return run("git", "hash-object", f"--path={name}", "--stdin", input_bytes=data)
 
 
 def prepare_release_files(run, manifest, readme, version, yes, message, plan, base_sha):
@@ -134,6 +133,9 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
         changes = set(run("git", "diff", "--cached", "--name-only").splitlines())
         if not changes.issubset(files):
             raise ValueError("Unexpected staged files")
+        if any(run("git", "rev-parse", f":{name}") != git_blob_oid(run, name, written[path])
+               for name, path in zip(files, (manifest, readme))):
+            raise ValueError("Unexpected staged files")
         if not changes:
             committed = True
             return base_sha
@@ -143,7 +145,7 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
         if (run("git", "rev-parse", f"{release_sha}^") != base_sha
                 or not set(run("git", "diff-tree", "--no-commit-id", "--name-only",
                                "-r", release_sha).splitlines()).issubset(files)
-                or any(run("git", "rev-parse", f"{release_sha}:{name}") != git_blob_oid(written[path])
+                or any(run("git", "rev-parse", f"{release_sha}:{name}") != git_blob_oid(run, name, written[path])
                        for name, path in paths)):
             raise ValueError("Unexpected release commit")
         committed = True
@@ -161,7 +163,7 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
                         path.write_bytes(originals[path])
                 if staged:
                     for name, path in zip(files, (manifest, readme)):
-                        if run("git", "rev-parse", f":{name}") == git_blob_oid(written[path]):
+                        if run("git", "rev-parse", f":{name}") == git_blob_oid(run, name, written[path]):
                             run("git", "restore", "--staged", "--", name)
 
 

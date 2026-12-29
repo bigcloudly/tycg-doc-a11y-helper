@@ -35,6 +35,10 @@ function fixture(t) {
 test('ZIP validation', async t => {
   const zip = fixture(t);
   const releaseDir = path.dirname(zip);
+  await assert.rejects(publishZipToChromeWebStore({
+    zipPath: zip, env: { ...env, CWS_RELEASE_DIR: path.dirname(__filename) },
+  }), /Invalid ZIP/);
+
   const bytes = fs.readFileSync(zip);
   const expectedSha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   assert.deepEqual(readValidatedZip(zip, { releaseDir, expectedSha256 }), bytes);
@@ -65,7 +69,7 @@ function submit(t, replies) {
   const fetchImpl = t.mock.fn(async () => Response.json(replies.shift()));
   const zipPath = fixture(t);
   const result = publishZipToChromeWebStore({
-    zipPath, releaseDir: path.dirname(zipPath), env, fetchImpl,
+    zipPath, env: { ...env, CWS_RELEASE_DIR: path.dirname(zipPath) }, fetchImpl,
     pollOptions: { maxAttempts: 2, sleep: async () => {} }
   });
   return { result, fetchImpl };

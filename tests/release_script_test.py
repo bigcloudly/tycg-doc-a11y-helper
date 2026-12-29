@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
-from scripts.release import git_blob_oid, prepare_release_files
+from scripts.release import prepare_release_files
 
 from scripts.release import (
     parse_version, is_version_greater, update_manifest_version, update_readme_version
@@ -72,10 +72,10 @@ class ReleaseTests(unittest.TestCase):
                 changes = "" if case == "same" else "\n".join(files)
                 run = Mock(side_effect=[
                     "main", "base", "other" if case == "dirty" else "",
-                    "", "", changes, "", "new", "wrong" if case == "parent" else "base",
+                    "", "", changes, "oid", "oid", "oid", "oid", "", "new", "wrong" if case == "parent" else "base",
                     "extra" if case == "extra" else changes,
-                    *("wrong" if case == path.name else git_blob_oid(path.read_bytes())
-                      for path in (manifest, readme)), "main", "new"
+                    *("wrong" if case == path.name and index == 0 else "oid"
+                      for path in (manifest, readme) for index in range(2)), "main", "new"
                 ])
                 args = (run, manifest, readme, "0.1.0", True, "release", "", "base")
                 if case == "dirty":
@@ -88,6 +88,8 @@ class ReleaseTests(unittest.TestCase):
                         run.assert_any_call("git", "rev-parse", "new^")
                         run.assert_any_call("git", "diff-tree", "--no-commit-id", "--name-only", "-r", "new")
                         for name in files:
+                            run.assert_any_call("git", "hash-object", f"--path={name}", "--stdin",
+                                                input_bytes=(Path(folder) / name).read_bytes())
                             run.assert_any_call("git", "rev-parse", f"new:{name}")
                 else:
                     with self.assertRaisesRegex(ValueError, "Unexpected release commit"):

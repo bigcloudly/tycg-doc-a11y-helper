@@ -141,7 +141,7 @@ async function publishItem(config, accessToken, fetchImpl) {
 }
 
 async function publishZipToChromeWebStore({ zipPath, env, fetchImpl = fetch, pollOptions,
-  releaseDir, expectedVersion = env.CWS_EXPECTED_VERSION,
+  releaseDir = env.CWS_RELEASE_DIR || undefined, expectedVersion = env.CWS_EXPECTED_VERSION,
   expectedSha256 = env.CWS_EXPECTED_SHA256 }) {
   const config = validateConfig(env);
   const zip = readValidatedZip(zipPath, { releaseDir, expectedVersion, expectedSha256 });
