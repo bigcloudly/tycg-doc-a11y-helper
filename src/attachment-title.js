@@ -353,7 +353,9 @@
     let arrayDepth = 0;
     let fontName = '';
     const operands = [];
-    let baseline;
+    let lineY;
+    let tmY = 0;
+    let blockStarted = false;
     const delimiter = /[\s\0()[\]<>/{}%]/;
     let i = 0;
     while (i < stream.length && lines.length < 100) {
@@ -410,7 +412,11 @@
       }
       if (arrayDepth) continue;
       const op = stream.slice(start, i);
-      if (op === 'BT') inside = true;
+      if (op === 'BT') {
+        inside = true;
+        tmY = 0;
+        blockStarted = true;
+      }
       if (!inside) continue;
       if (ch === '/') {
         fontName = op.slice(1);
@@ -424,24 +430,35 @@
       if (op === 'Tf') {
         map = fonts.has(fontName) ? fonts.get(fontName) : defaultMap;
       } else if (op === 'Tj' || op === 'TJ') {
-        line += pending;
-      } else if (['BT', 'ET', 'Td', 'TD', 'Tm', 'T*', "'", '"'].includes(op)) {
-        const y = operands.at(-1);
-        const sameLine = op === 'Tm' ? baseline !== undefined && Math.abs(y - baseline) <= 3 :
-          (op === 'Td' || op === 'TD') && Math.abs(y) <= 3;
-        if (!sameLine) {
-          if (line) lines.push(line);
-          line = op === "'" || op === '"' ? pending : '';
+        if (blockStarted && line && lineY === undefined) {
+          lines.push(line);
+          line = '';
         }
-        if (op === 'Tm') baseline = y;
-        else if (op === 'Td' || op === 'TD') baseline = (baseline ?? 0) + y;
-        else baseline = undefined;
-        if (op === 'ET') inside = false;
+        blockStarted = false;
+        line += pending;
+      } else if (op === 'ET') {
+        inside = false;
+      } else if (op === 'Tm' || op === 'Td' || op === 'TD') {
+        blockStarted = false;
+        const y = operands.at(-1);
+        tmY = op === 'Tm' ? y : tmY + y;
+        const offset = lineY !== undefined ? tmY - lineY : op === 'Tm' ? 0 : y;
+        if (line && Math.abs(offset) > 3) {
+          lines.push(line);
+          line = '';
+        }
+        if (!line) lineY = tmY;
+      } else if (op === 'T*' || op === "'" || op === '"') {
+        if (line) lines.push(line);
+        line = op === 'T*' ? '' : pending;
+        lineY = undefined;
+        blockStarted = false;
       }
       operands.length = 0;
       pending = '';
       fontName = '';
     }
+    if (line) lines.push(line);
     return lines.join('\n');
   }
 

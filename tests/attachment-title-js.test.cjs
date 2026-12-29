@@ -105,7 +105,7 @@ async function checkFont(font) {
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '桃園研習簡章');
 }
 
-function mixedPdf(content) {
+function mixedPdf(content, operators = 'BT /F1 12 Tf ' + content + ' ET') {
   const codes = new Set(Array.from(content.matchAll(/<([\da-f]+)>/g))
     .flatMap(match => match[1].match(/.{4}/g)));
   codes.delete('0001');
@@ -114,7 +114,7 @@ function mixedPdf(content) {
     '2 0 obj\n<< /Subtype /Type0 /ToUnicode 4 0 R >>\nendobj\n' +
     '3 0 obj\n<< /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n' +
     '4 0 obj\n<<>>stream\n' + codes.size + ' beginbfchar\n' + mappings + '\nendbfchar\nendstream\nendobj\n' +
-    '5 0 obj\n<<>>stream\nBT /F1 12 Tf ' + content + ' ET\nendstream\nendobj';
+    '5 0 obj\n<<>>stream\n' + operators + '\nendstream\nendobj';
   return api.extractAttachmentTitleFromBytes(Buffer.from(pdf));
 }
 
@@ -122,6 +122,30 @@ function pdfText(value) {
   const hex = Array.from(value, char => char.charCodeAt(0).toString(16).padStart(4, '0')).join('');
   return '<' + hex + '> Tj ';
 }
+
+function wordBlock(x, y, text, font = 'F1') {
+  return `BT /${font} 18 Tf 1 0 0 1 ${x} ${y} Tm ${text} ET\n`;
+}
+
+test('Word PDF 同一基線的五個文字物件合併為完整示意圖標題', async () => {
+  const content = wordBlock(100, 720, pdfText('全光纖')) +
+    wordBlock(154, 720, pdfText('網路交換器')) +
+    wordBlock(244, 720, pdfText('（')) +
+    wordBlock(262, 720, '(Sample-100) Tj', 'F2') +
+    wordBlock(420, 720, pdfText('）示意圖'));
+  assert.equal(await mixedPdf(content, content), '全光纖網路交換器（Sample-100）示意圖');
+});
+
+test('Word PDF 兩條基線的文字物件保留完整計畫名稱與課程表標題', async () => {
+  const content = wordBlock(100, 720, pdfText('範例市115年「中小學數位學習')) +
+    wordBlock(320, 720, pdfText('實施計畫')) +
+    wordBlock(392, 720, pdfText('」')) +
+    wordBlock(100, 696, pdfText('數位內容與教學軟體-')) +
+    wordBlock(280, 696, '(Sample) Tj', 'F2') +
+    wordBlock(350, 696, pdfText('增能研習課程表'));
+  assert.equal(await mixedPdf(content, content),
+    '範例市115年「中小學數位學習實施計畫」數位內容與教學軟體-Sample增能研習課程表');
+});
 
 test('PDF 中英字型切換與微幅基線偏移保留完整示意圖標題', async () => {
   const content = '1 0 0 1 10 700 Tm ' + pdfText('全光纖網路交換器（') +
