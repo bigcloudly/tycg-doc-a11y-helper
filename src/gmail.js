@@ -407,6 +407,16 @@ let titleCache = new WeakMap();
 let previewVersion = 0;
 let previewNames;
 let tesseractWorkerPromise;
+let tesseractQueue = Promise.resolve();
+
+function validOcrResponse(data, filename, folder) {
+  return data && typeof data === 'object' && data.ok === true &&
+    (!('filename' in data) || data.filename === filename) &&
+    (!('folder' in data) || data.folder === folder) &&
+    (!('text' in data) || (typeof data.text === 'string' && data.text.length <= 100000)) &&
+    (!('lines' in data) || (Array.isArray(data.lines) && data.lines.length <= 2000 &&
+      data.lines.every(line => typeof line === 'string' && line.length <= 2000)));
+}
 
 async function recognizeImage(file, archived, current, encoded) {
   const folder = archived && archive.folder;
@@ -420,11 +430,10 @@ async function recognizeImage(file, archived, current, encoded) {
       GmailHelper.validateHelperListResponse({ ok: true, folder, files: [] }, expected);
       GmailHelper.normalizeAndCheckFolderPath(folder, file.name);
       try {
-        const result = await helperRequest('ocr-file', { folder, filename: file.name });
-        return result?.ok === true ? result : undefined;
-      } catch (error) {
-        if (!(error instanceof TypeError || error.name === 'TimeoutError' ||
-            error.name === 'AbortError' || error.cause === 404)) throw error;
+        const data = await helperRequest('ocr-file', { folder, filename: file.name });
+        if (validOcrResponse(data, file.name, folder)) return data;
+      } catch {
+        // 本機辨識服務暫時無法使用，改用離線辨識。
       }
     }
     if (!current()) return;
@@ -432,31 +441,38 @@ async function recognizeImage(file, archived, current, encoded) {
     if (!current()) return;
     const image = source.base64 === undefined ? source :
       new Blob([Uint8Array.from(atob(source.base64), char => char.charCodeAt(0))]);
-    if (!tesseractWorkerPromise) {
-      const base = chrome.runtime.getURL('src/vendor/tesseract');
-      tesseractWorkerPromise = Tesseract.createWorker('chi_tra', 1, {
-        workerBlobURL: false,
-        workerPath: base + '/worker.min.js',
-        corePath: base + '/tesseract-core-lstm.wasm.js',
-        langPath: base,
-        gzip: true
-      });
-    }
-    const pending = tesseractWorkerPromise;
-    try {
-      const worker = await pending;
-      if (!current()) return;
-      const result = await worker.recognize(image);
-      return result.data.text;
-    } catch (error) {
-      if (pending === tesseractWorkerPromise) {
-        tesseractWorkerPromise = undefined;
-        pending.then(worker => worker.terminate()).catch(() => {});
-      }
-      throw error;
-    }
+    const task = tesseractQueue.then(() => recognizeOffline(image, current));
+    tesseractQueue = task.catch(() => {});
+    return await task;
   } finally {
     if (current() && status.textContent === message) status.textContent = '';
+  }
+}
+
+async function recognizeOffline(image, current) {
+  if (!current()) return;
+  if (!tesseractWorkerPromise) {
+    const base = chrome.runtime.getURL('src/vendor/tesseract');
+    tesseractWorkerPromise = Tesseract.createWorker('chi_tra', 1, {
+      workerBlobURL: false,
+      workerPath: base + '/worker.min.js',
+      corePath: base + '/tesseract-core-lstm.wasm.js',
+      langPath: base,
+      gzip: true
+    });
+  }
+  const pending = tesseractWorkerPromise;
+  try {
+    const worker = await pending;
+    if (!current()) return;
+    const result = await worker.recognize(image);
+    return result.data.text;
+  } catch (error) {
+    if (pending === tesseractWorkerPromise) {
+      tesseractWorkerPromise = undefined;
+      await pending.then(worker => worker.terminate()).catch(() => {});
+    }
+    throw error;
   }
 }
 
@@ -483,11 +499,19 @@ async function refreshAttachmentNames() {
     }
     if (GmailHelper.isImageAttachment(file.name) && !cache.has(file)) {
       const archived = archive.captions?.has(file);
+      let recognized = false;
       const title = await GmailHelper.attachmentTitle(file, archived ? draft : undefined, {
-        recognizeImage: () => recognizeImage(file, archived, current)
+        recognizeImage: async () => {
+          const result = await recognizeImage(file, archived, current);
+          const text = typeof result === 'string' ? result : result?.text || result?.lines?.join('\n');
+          recognized = Boolean(text?.trim());
+          return result;
+        }
       });
       if (!current()) return;
-      cache.set(file, title);
+      if (recognized) cache.set(file, title);
+      titles.set(file, title);
+      continue;
     }
     if (!cache.has(file)) {
       const identify = async () => {
@@ -779,7 +803,7 @@ $('compose').onclick = async () => {
       }
       const outgoing = GmailHelper.attachmentNames(attachments, titles);
       if (!previewNames || selected.some((file, index) => previewNames.get(file) !== outgoing[index])) {
-        selected.forEach((file, index) => titleCache.set(file, titles[index]));
+        selected.forEach(file => titleCache.delete(file));
         await refreshAttachmentNames();
         throw new Error('附件檔名仍在辨識或已變更，請確認預覽後再帶入。');
       }

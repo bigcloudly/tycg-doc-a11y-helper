@@ -79,6 +79,103 @@ test('圖片預覽只辨識已選附件，保留副檔名並忽略舊草稿結�
   assert.equal(vm.runInContext('previewNames.size', context), 0);
   assert.equal(recognized.length, 4);
 });
+function imagePreviewContext() {
+  const source = readFileSync(require.resolve('../src/gmail.js'), 'utf8');
+  const file = { name: 'poster.jpg', size: 1 };
+  const folder = 'D:\\公文\\範例';
+  const context = vm.createContext({
+    GmailHelper: { ...helper }, draft: {}, status: {}, maxAttachmentMb: 25,
+    archive: { folder, captions: new Map([[file, { caption: {}, suffix: '' }]]) },
+    $: () => ({ files: [], replaceChildren() {} }), updateSummary() {},
+    checked: () => [file.name], readArchiveFile: async () => file,
+    chrome: { runtime: { getURL: path => path } }
+  });
+  vm.runInContext(source.slice(source.indexOf('let titleCache'), source.indexOf('async function sendComposeChunks')), context);
+  return { context, file, folder };
+}
+
+test('僅勾選的歸檔圖片呼叫本機 OCR，異常回應改用離線辨識', async () => {
+  const { context, file, folder } = imagePreviewContext();
+  const calls = [];
+  let response = { ok: true, text: '活動海報' };
+  context.approvedFolder = draft => {
+    assert.equal(draft, context.draft);
+    calls.push('approved');
+    return folder;
+  };
+  context.GmailHelper.normalizeAndCheckFolderPath = (path, name) => {
+    assert.equal(path, folder);
+    assert.equal(name, file.name);
+    calls.push('checked');
+    return helper.normalizeAndCheckFolderPath(path, name);
+  };
+  context.helperRequest = (path, body) => {
+    assert.equal(path, 'ocr-file');
+    assert.deepEqual({ ...body }, { folder, filename: file.name });
+    calls.push('ocr');
+    return response;
+  };
+  context.Tesseract = { createWorker: async () => ({
+    recognize: async () => ({ data: { text: '離線海報' } })
+  }) };
+  context.checked = () => [];
+  await context.refreshAttachmentNames();
+  assert.deepEqual(calls, []);
+  context.checked = () => [file.name];
+  await context.refreshAttachmentNames();
+  assert.deepEqual(calls, ['approved', 'checked', 'ocr']);
+  assert.equal(vm.runInContext('previewNames', context).get(file), '活動海報.jpg');
+  for (const invalid of [
+    { ok: false }, { text: 123 }, { text: 'x'.repeat(100001) }, { lines: '文字' },
+    { lines: Array(2001).fill('') }, { lines: [1] }, { lines: ['x'.repeat(2001)] },
+    { filename: 'other.jpg' }, { folder: folder + '2' }
+  ]) {
+    response = { ok: true, text: '活動海報', ...invalid };
+    assert.equal(await context.recognizeImage(file, true, () => true), '離線海報');
+  }
+});
+
+test('舊草稿辨識失敗後，新草稿等候 worker 終止並可再次刷新重試', { timeout: 3000 }, async () => {
+  const { context, file } = imagePreviewContext();
+  context.archive.folder = '';
+  const started = Promise.withResolvers();
+  const failure = Promise.withResolvers();
+  const terminating = Promise.withResolvers();
+  const terminated = Promise.withResolvers();
+  let workers = 0;
+  context.Tesseract = { createWorker: async () => {
+    workers++;
+    if (workers === 1) return {
+      recognize() {
+        started.resolve();
+        return failure.promise;
+      },
+      terminate() {
+        terminating.resolve();
+        return terminated.promise;
+      }
+    };
+    return { recognize: async () => ({ data: { text: '新草稿海報' } }) };
+  } };
+  const old = context.refreshAttachmentNames();
+  await started.promise;
+  context.draft = {};
+  const next = context.refreshAttachmentNames();
+  failure.reject(new Error('OCR'));
+  await terminating.promise;
+  assert.equal(workers, 1);
+  terminated.resolve();
+  await Promise.all([old, next]);
+  assert.equal(workers, 2);
+  assert.equal(vm.runInContext('previewNames', context).get(file), '新草稿海報.jpg');
+  vm.runInContext('titleCache.delete(archive.captions.keys().next().value)', context);
+  context.recognizeImage = async () => { throw new Error('OCR'); };
+  await context.refreshAttachmentNames();
+  context.recognizeImage = async () => '重試海報';
+  await context.refreshAttachmentNames();
+  assert.equal(vm.runInContext('previewNames', context).get(file), '重試海報.jpg');
+});
+
 const { compose } = require('../src/gmail-compose.js');
 
 test('無文號公文附件隔離與缺少識別時拒絕讀取', async () => {

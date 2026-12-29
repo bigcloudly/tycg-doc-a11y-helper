@@ -128,7 +128,7 @@ var GmailHelper = (() => {
           const title = extractor.extractContentHeading(text);
           if (title) return title;
         } catch {
-          // OCR ??????????????????
+          // OCR 失敗時改用公文說明配對附件標題。
         }
       }
       return documentAttachmentTitle(file.name, draft);
