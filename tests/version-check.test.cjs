@@ -28,6 +28,8 @@ test('parse stable tags', () => {
 test('restrict downloads to repository releases', () => {
   assert.equal(sanitizeReleaseUrl(url), url);
   for (const raw of ['https://example.org/', 'javascript:void(0)', 'invalid',
+    url.replace('https://', 'https://user:pass@'), url + '?a=1', url + '#x',
+    RELEASES_PAGE + '/download/v0.2.0/a.zip', RELEASES_PAGE + '-other',
     RELEASES_PAGE + '/%2e%2e/issues', RELEASES_PAGE + '-other/tag/v1.0']) {
     assert.equal(sanitizeReleaseUrl(raw), RELEASES_PAGE);
   }
@@ -43,8 +45,8 @@ test('release checks and cache', async t => {
     resetVersionCheckCache();
   });
 
-  const release = { tag_name: 'v0.2.0', html_url: url };
-  const newer = { installed, latest: '0.2.0', available: true, url };
+  const release = { tag_name: 'v0.2.0', html_url: 'https://evil.example/' };
+  const newer = { installed, latest: '0.2.0', comparison: 1, available: true, url };
   const unavailable = { installed, unavailable: true, url: RELEASES_PAGE };
   const fetch = t.mock.fn(async () => Response.json(release));
   global.fetch = fetch;
@@ -53,9 +55,12 @@ test('release checks and cache', async t => {
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(fetch.mock.calls[0].arguments[0], LATEST_RELEASE_API);
 
-  for (const tag_name of [installed, '0.0.9']) {
-    global.fetch = async () => Response.json({ tag_name });
-    assert.equal((await readQingxiVersion()).available, false);
+  for (const [tag_name, comparison] of [[installed, 0], ['0.0.9', -1]]) {
+    global.fetch = async () => Response.json({ ...release, tag_name });
+    assert.deepEqual(await readQingxiVersion(), {
+      installed, latest: tag_name, comparison, available: false,
+      url: RELEASES_PAGE + '/tag/' + tag_name
+    });
   }
   global.fetch = async () => new Response(null, { status: 404 });
   resetVersionCheckCache();
@@ -74,4 +79,29 @@ test('release checks and cache', async t => {
   global.fetch = async () => { throw new Error('offline'); };
   resetVersionCheckCache();
   assert.deepEqual(await checkQingxiVersion(), unavailable);
+});
+
+test('popup displays release status and rejects unsafe links', async () => {
+  const source = require('node:fs').readFileSync(require.resolve('../src/popup.js'), 'utf8');
+  const cases = [
+    [{ available: true, comparison: 1, latest: '0.2.0', url }, '可更新至 v0.2.0。'],
+    [{ comparison: 0, latest: installed, url: RELEASES_PAGE }, '目前已是最新版本（v0.1.0）。'],
+    [{ comparison: -1, latest: '0.0.9', url: RELEASES_PAGE + '-other' }, '高於 GitHub 最新正式版（v0.0.9）。'],
+    [{ noRelease: true, url: url + '?a=1' }, 'GitHub 尚未發佈正式版本。']
+  ];
+  for (const [result, message] of cases) {
+    const status = {};
+    const download = { href: 'original' };
+    await require('node:vm').runInNewContext(source, {
+      document: { getElementById: id => ({
+        'qingxi-version': status, 'qingxi-download': download
+      })[id] },
+      chrome: { runtime: {
+        getManifest: () => ({ version: installed }),
+        sendMessage: async () => result
+      } }
+    });
+    assert.equal(status.textContent, '已安裝 v0.1.0，' + message);
+    assert.equal(download.href, result.comparison >= 0 ? result.url : 'original');
+  }
 });

@@ -18,7 +18,6 @@
   ],
   "host_permissions": [
     "https://monica.im/*",
-    "https://api.github.com/repos/bigcloudly/tycg-doc-a11y-helper/*",
     "https://odis.tycg.gov.tw/*",
     "https://edms.tycg.gov.tw/*"
   ],

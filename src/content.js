@@ -142,7 +142,7 @@ function init() {
     .getElementById("tycg-a11y-monica")
     .addEventListener("click", openMonicaChatWithDocument);
   sendMessage({type:'CHECK_QINGXI_VERSION'}).then(result => {
-    if (!result?.available || !(typeof result.url === 'string' && result.url.startsWith('https://github.com/bigcloudly/tycg-doc-a11y-helper/releases'))) return;
+    if (!result?.available || !(typeof result.url === 'string' && /^https:\/\/github\.com\/bigcloudly\/tycg-doc-a11y-helper\/releases(?:\/tag\/v?\d{1,5}(?:\.\d{1,5}){1,3})?$/.test(result.url))) return;
     const notice = document.getElementById('tycg-a11y-update');
     const link = notice?.querySelector('a');
     if (!link) return;

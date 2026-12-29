@@ -22,8 +22,8 @@ function sanitizeReleaseUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return RELEASES_PAGE;
   try {
     const url = new URL(rawUrl);
-    if (url.protocol === 'https:' && url.origin === 'https://github.com' &&
-        url.pathname.startsWith('/bigcloudly/tycg-doc-a11y-helper/releases/')) {
+    if (!url.username && !url.password && !url.search && !url.hash &&
+        /^https:\/\/github\.com\/bigcloudly\/tycg-doc-a11y-helper\/releases(?:\/tag\/v?\d{1,5}(?:\.\d{1,5}){1,3})?$/.test(rawUrl)) {
       return url.href;
     }
   } catch {
@@ -48,8 +48,9 @@ async function readQingxiVersion() {
   const data = await response.json();
   const latest = parseReleaseTag(data?.tag_name);
   if (data?.draft || data?.prerelease || !latest) throw new Error('無效的正式版本');
-  const url = sanitizeReleaseUrl(data?.html_url);
-  return { installed, latest, available: compareQingxiVersions(latest, installed) > 0, url };
+  const url = sanitizeReleaseUrl(RELEASES_PAGE + '/tag/' + data.tag_name);
+  const comparison = compareQingxiVersions(latest, installed);
+  return { installed, latest, comparison, available: comparison > 0, url };
 }
 
 function checkQingxiVersion() {
