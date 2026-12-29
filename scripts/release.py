@@ -112,13 +112,14 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
         update_manifest_version(manifest, version)
         written[manifest] = manifest.read_bytes()
         check_release(run, plan)
-        expected = {path: path.read_bytes() for path in (manifest, readme)}
+        if {path: path.read_bytes() for path in (manifest, readme)} != written:
+            raise ValueError("Release files changed")
         if not yes and input("確認發佈請輸入 y ").strip() != "y":
             return False
         if (run("git", "branch", "--show-current") != "main"
                 or run("git", "rev-parse", "HEAD") != base_sha):
             raise ValueError("Release branch or HEAD changed")
-        if {path: path.read_bytes() for path in (manifest, readme)} != expected:
+        if {path: path.read_bytes() for path in (manifest, readme)} != written:
             raise ValueError("Release files changed")
         staged = True
         run("git", "add", *files)

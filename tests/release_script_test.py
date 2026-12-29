@@ -11,7 +11,7 @@ from scripts.release import (
 
 class ReleaseTests(unittest.TestCase):
     def test_rollback(self):
-        for fail in (True, False, "branch", "head", "edit", "cancel_edit", "cancel_branch"):
+        for fail in (True, False, "branch", "head", "edit", "check_edit", "cancel_edit", "cancel_branch"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
                 manifest = Path(folder) / "manifest.json"
                 readme = Path(folder) / "README.md"
@@ -23,7 +23,16 @@ class ReleaseTests(unittest.TestCase):
                 head = "changed" if fail == "head" else "base"
                 run = Mock(side_effect=[branch, head] * 2)
                 args = (run, manifest, readme, "0.2.0", False, "", "", "base")
-                if isinstance(fail, str):
+                if fail == "check_edit":
+                    def external_edit(run, plan):
+                        originals[manifest] = b'{"version":"0.2.0","external":true}\r\n'
+                        manifest.write_bytes(originals[manifest])
+
+                    with patch("scripts.release.check_release", side_effect=external_edit), patch("builtins.input") as prompt:
+                        with self.assertRaisesRegex(ValueError, "^Release files changed$"):
+                            prepare_release_files(*args)
+                        prompt.assert_not_called()
+                elif isinstance(fail, str):
                     def confirm(prompt):
                         if fail in ("edit", "cancel_edit"):
                             originals[manifest] = b'{"version":"0.2.0","external":true}\r\n'
