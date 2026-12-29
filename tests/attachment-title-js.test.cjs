@@ -105,6 +105,45 @@ async function checkFont(font) {
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '桃園研習簡章');
 }
 
+function mixedPdf(content) {
+  const codes = new Set(Array.from(content.matchAll(/<([\da-f]+)>/g))
+    .flatMap(match => match[1].match(/.{4}/g)));
+  codes.delete('0001');
+  const mappings = Array.from(codes, code => '<' + code + '> <' + code + '>').join('\n');
+  const pdf = '%PDF-1.7\n1 0 obj\n<< /Font << /F1 2 0 R /F2 3 0 R >> >>\nendobj\n' +
+    '2 0 obj\n<< /Subtype /Type0 /ToUnicode 4 0 R >>\nendobj\n' +
+    '3 0 obj\n<< /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n' +
+    '4 0 obj\n<<>>stream\n' + codes.size + ' beginbfchar\n' + mappings + '\nendbfchar\nendstream\nendobj\n' +
+    '5 0 obj\n<<>>stream\nBT /F1 12 Tf ' + content + ' ET\nendstream\nendobj';
+  return api.extractAttachmentTitleFromBytes(Buffer.from(pdf));
+}
+
+function pdfText(value) {
+  const hex = Array.from(value, char => char.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+  return '<' + hex + '> Tj ';
+}
+
+test('PDF 中英字型切換與微幅基線偏移保留完整示意圖標題', async () => {
+  const content = '1 0 0 1 10 700 Tm ' + pdfText('全光纖網路交換器（') +
+    '/F2 12 Tf 1 0 0 1 120 700.5 Tm (Sample-100) Tj ' +
+    '/F1 12 Tf 80 -3 Td ' + pdfText('）示意圖');
+  assert.equal(await mixedPdf(content), '全光纖網路交換器（Sample-100）示意圖');
+});
+
+test('PDF 跨行課程表保留計畫名稱與英文軟體名稱', async () => {
+  const first = '範例市115年「中小學數位學習實施計畫」';
+  const content = '1 0 0 1 10 700 Tm ' + pdfText(first) +
+    '0 -14 TD ' + pdfText('數位內容與教學軟體-') +
+    '/F2 12 Tf 1 0 0 1 120 686.5 Tm (Sample) Tj ' +
+    '/F1 12 Tf 40 0.5 TD ' + pdfText('增能研習課程表');
+  assert.equal(await mixedPdf(content), first + '數位內容與教學軟體-Sample增能研習課程表');
+});
+
+test('PDF 跳過單一未映射字碼並保留可讀 ASCII 字面字串', async () => {
+  const content = pdfText('範例\u0001設備（') + '(Sample) Tj ' + pdfText('）配置圖');
+  assert.equal(await mixedPdf(content), '範例設備（Sample）配置圖');
+});
+
 test('PDF 辨識配發數量標題並排除表頭及資料列', async () => {
   const title = '範例市智慧教學系統授權核定配發數量';
   const header = '序號 學校名稱 配發數量 備註';
