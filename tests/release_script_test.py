@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from scripts.release import prepare_release_files
 
 from scripts.release import (
     parse_version, is_version_greater, update_manifest_version, update_readme_version
@@ -8,6 +10,26 @@ from scripts.release import (
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_rollback(self):
+        for fail in (True, False):
+            with self.subTest(fail=fail), TemporaryDirectory() as folder:
+                manifest = Path(folder) / "manifest.json"
+                readme = Path(folder) / "README.md"
+                originals = {manifest: b'{"version":"0.1.0"}\r\n',
+                             readme: "客製化版 **v0.1.0**\r\n".encode()}
+                for path, content in originals.items():
+                    path.write_bytes(content)
+                args = (lambda *args: "", manifest, readme, "0.2.0", False, "", "")
+                if fail:
+                    with patch("scripts.release.update_manifest_version", side_effect=OSError):
+                        with self.assertRaises(OSError):
+                            prepare_release_files(*args)
+                else:
+                    with patch("builtins.input", return_value="n"):
+                        self.assertFalse(prepare_release_files(*args))
+                for path, content in originals.items():
+                    self.assertEqual(path.read_bytes(), content)
+
     def test_parse_version(self):
         self.assertEqual(parse_version("0.2.65535"), (0, 2, 65535))
         for value in ("1.2", "1.2.3.4", "01.2.3", "0.00.0", "1.2.65536", "-1.2.3", "1.2.3\n"):

@@ -13,6 +13,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -23,7 +27,7 @@ jobs:
           node-version: '22'
       - name: JS syntax and unit tests
         run: |
-          for f in src/*.js scripts/cws-publish.cjs; do node --check "$f"; done
+          for f in src/*.js scripts/cws-publish.cjs; do node --check "$f" || exit 1; done
           node - src/*.js src/*.html src/*.css tests/*.cjs tests/*.py scripts/*.cjs docs/*.md .env.example scripts/*.py scripts/*.cmd .github/workflows/*.yml manifest.json README.md ROADMAP.md AGENTS.md HANDOFF.md <<'NODE'
           const { readFileSync } = require('node:fs');
           const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -52,6 +56,20 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$EXT_VERSION" ]]; then
             echo "Tag does not match manifest version"
             exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            ref="refs/tags/v$EXT_VERSION"
+            refs=$(git ls-remote origin "$ref^{}" "$ref") || exit 1
+            target=$(awk -v ref="$ref" '$2 == ref "^{}" { peeled=$1 } $2 == ref { base=$1 } END { print (peeled ? peeled : base) }' <<< "$refs")
+            if [[ -n "$target" ]]; then
+              if [[ "$target" != "$GITHUB_SHA" ]]; then
+                echo "Version tag points to a different commit" >&2
+                exit 1
+              fi
+            elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "New releases require main" >&2
+              exit 1
+            fi
           fi
           python scripts/pack_extension.py
           echo "EXT_VERSION=$EXT_VERSION" >> "$GITHUB_ENV"

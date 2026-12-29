@@ -78,15 +78,16 @@ async function waitForUploadReady(config, accessToken, initialUpload, fetchImpl,
 } = {}) {
   const state = initialUpload.uploadState;
   if (state === 'FAILED' || initialUpload.error) throw new Error('Upload failed');
-  if (!['IN_PROGRESS', 'UPLOAD_IN_PROGRESS'].includes(state)) return 'SUCCEEDED';
+  if (state === 'SUCCEEDED') return state;
+  if (!['IN_PROGRESS', 'UPLOAD_IN_PROGRESS'].includes(state)) throw new Error('Upload failed');
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     await sleep(intervalMs);
     const data = await request(fetchImpl, endpoint(config, 'fetchStatus'), {
       method: 'GET', headers: { Authorization: 'Bearer ' + accessToken }
     }, 'Upload status');
     const current = data.lastAsyncUploadState ?? data.uploadState;
-    if (current === 'FAILED') throw new Error('Upload failed');
     if (current === 'SUCCEEDED') return current;
+    if (!['IN_PROGRESS', 'UPLOAD_IN_PROGRESS'].includes(current)) throw new Error('Upload failed');
   }
   throw new Error('Upload timeout');
 }
@@ -97,7 +98,10 @@ async function publishItem(config, accessToken, fetchImpl) {
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ publishType: config.publishType })
   }, 'Publish');
-  return data.state ?? data.publishState ?? 'SUBMITTED';
+  if (!['PENDING_REVIEW', 'STAGED', 'PUBLISHED', 'PUBLISHED_TO_TESTERS'].includes(data.state)) {
+    throw new Error('Publish failed');
+  }
+  return data.state;
 }
 
 async function publishZipToChromeWebStore({ zipPath, env, fetchImpl = fetch, pollOptions }) {

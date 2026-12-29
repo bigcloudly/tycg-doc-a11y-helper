@@ -23,11 +23,11 @@
 
 先確認 main 已同步且工作區乾淨，備妥 Node 22、Python 3.12 與已安裝 pypdf 的 .venv。在儲存庫根目錄分別執行以下指令，將版本換成下一版。
 
-$ `scripts\release.cmd 0.2.1 --dry-run`
+$ `.venv\Scripts\python.exe scripts\release.py 0.2.1 --dry-run`
 
-$ `scripts\release.cmd 0.2.1`
+$ `.venv\Scripts\python.exe scripts\release.py 0.2.1`
 
-也可直接執行 `scripts\release.cmd` 並輸入版本。檢查測試、打包結果與 Git 差異後輸入 y，腳本會提交版本變更、建立標籤並推送 main 與標籤。若 main 已是 0.2.0 且尚未建立標籤，使用 `scripts\release.cmd 0.2.0 --allow-same`。
+帶參數時也可使用 `python scripts/release.py 0.2.1 --dry-run`。互動模式直接執行 `scripts\release.cmd` 並輸入版本。檢查測試、打包結果與 Git 差異後輸入 y，腳本會提交版本變更、建立標籤並原子推送 main 與標籤。若 main 已是 0.2.0 且尚未建立標籤，使用 `.venv\Scripts\python.exe scripts\release.py 0.2.0 --allow-same`。
 
 ## 補送 v0.2.0
 

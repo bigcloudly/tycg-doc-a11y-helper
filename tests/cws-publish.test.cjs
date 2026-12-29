@@ -73,6 +73,12 @@ for (const uploads of [ [done], [pending, pending, { lastAsyncUploadState: 'SUCC
 
 for (const [message, replies] of [
   ['OAuth failed', [{ error: 'private-secret' }]],
+  ['Upload failed', [oauth, {}]],
+  ['Upload failed', [oauth, { uploadState: 'UNKNOWN' }]],
+  ['Upload failed', [oauth, pending, {}]],
+  ['Upload failed', [oauth, pending, { lastAsyncUploadState: 'UNKNOWN' }]],
+  ...[{}, ...['REJECTED', 'CANCELLED', 'ITEM_STATE_UNSPECIFIED', 'UNKNOWN'].map(state => ({ state }))]
+    .map(reply => ['Publish failed', [oauth, done, reply]]),
   ['Upload failed', [oauth, { uploadState: 'FAILED' }]],
   ['Upload timeout', [oauth, pending, pending, pending]]
 ]) {
@@ -81,5 +87,12 @@ for (const [message, replies] of [
     const { result, fetchImpl } = submit(t, replies);
     await assert.rejects(result, { message });
     assert.equal(fetchImpl.mock.callCount(), count);
+  });
+}
+
+for (const state of ['STAGED', 'PUBLISHED', 'PUBLISHED_TO_TESTERS']) {
+  test(state, async t => {
+    const { result } = submit(t, [oauth, done, { state }]);
+    assert.equal((await result).publishState, state);
   });
 }

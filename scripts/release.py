@@ -70,6 +70,9 @@ def main():
 
     if run("git", "branch", "--show-current") != "main" or run("git", "status", "--porcelain"):
         raise ValueError("請先切換至乾淨的 main")
+    remote = run("git", "ls-remote", "--heads", "origin", "refs/heads/main")
+    if remote != run("git", "rev-parse", "HEAD") + "\trefs/heads/main":
+        raise ValueError("請先同步 main 與 origin/main")
     manifest = ROOT / "manifest.json"
     readme = ROOT / "README.md"
     current = json.loads(manifest.read_text(encoding="utf-8-sig"))["version"]
@@ -85,8 +88,38 @@ def main():
         print(plan)
         return
 
-    update_readme_version(readme, version)
-    update_manifest_version(manifest, version)
+    if not prepare_release_files(run, manifest, readme, version, args.yes, message, plan):
+        return
+    run("git", "tag", "-a", tag, "-m", f"Release {tag}")
+    run("git", "push", "--atomic", "origin", "main", tag)
+
+
+def prepare_release_files(run, manifest, readme, version, yes, message, plan):
+    originals = {path: path.read_bytes() for path in (manifest, readme)}
+    files = ["manifest.json", "README.md"]
+    staged = committed = False
+    try:
+        update_readme_version(readme, version)
+        update_manifest_version(manifest, version)
+        check_release(run, plan)
+        if not yes and input("確認發佈請輸入 y ").strip() != "y":
+            return False
+        staged = True
+        run("git", "add", *files)
+        run("git", "diff", "--cached", "--check")
+        if run("git", "diff", "--cached", "--name-only"):
+            run("git", "commit", "-m", message, "--", *files)
+        committed = True
+        return True
+    finally:
+        if not committed:
+            for path, content in originals.items():
+                path.write_bytes(content)
+            if staged:
+                run("git", "restore", "--staged", "--", *files)
+
+
+def check_release(run, plan):
     for file in sorted((ROOT / "src").glob("*.js")):
         run("node", "--check", str(file))
     run("node", "--check", "scripts/cws-publish.cjs")
@@ -98,15 +131,6 @@ def main():
     print(run(sys.executable, "scripts/pack_extension.py"))
     print(run("git", "diff", "--stat"))
     print(plan)
-    if not args.yes and input("確認發佈請輸入 y ").strip() != "y":
-        return
-    files = ["manifest.json", "README.md"]
-    run("git", "add", *files)
-    run("git", "diff", "--cached", "--check")
-    if run("git", "diff", "--cached", "--name-only"):
-        run("git", "commit", "-m", message, "--", *files)
-    run("git", "tag", "-a", tag, "-m", f"Release {tag}")
-    run("git", "push", "origin", "main", tag)
 
 
 if __name__ == "__main__":
