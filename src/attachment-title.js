@@ -1,9 +1,13 @@
 // Pure-JS, zero-dependency, offline attachment title extractor for store-ready mode.
 // Supports DOCX, XLSX, ODT, ODS, PPTX, TXT, and standard FlateDecode/uncompressed PDFs.
 (function (root) {
-  const TITLE_END = /(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|課程表|時程表|日程表|流程表|議程表|報名表|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|(?:核定|配發|分配|補助)數量|名額|數量表|金額表|彙整表|概算表|結算表|明細表|一覽表|統計表|分配表|配置表|對照表|資料表|登帳資料|清單|成果報告|(?:操作|使用|教學)手冊|(?:操作|使用|啟用|開通|授權|安裝)說明|指南|指引|流程|步驟|懶人包|注意事項|計畫|辦法|要點|通知|公告|Q&A|FAQ|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓.*課程|培訓說明|時數管理)$/i;
-  const TABLE_FIELD = /序號|項次|編號|學校名稱|單位名稱|備註|^[0-9０-９]+(?![0-9０-９]|學年度)/;
+  const TITLE_END = /(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|課程表|時程表|日程表|流程表|議程表|報名表|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|(?:核定|配發|分配|補助)數量|名額|數量表|金額表|彙整表|概算表|結算表|明細表|一覽表|統計表|分配表|配置表|對照表|資料表|登帳資料|清單|成果報告|(?:操作|使用|教學)手冊|(?:操作|使用|啟用|開通|授權|安裝)說明|指南|指引|流程|步驟|懶人包|注意事項|計畫|辦法|要點|通知|公告|Q&A|FAQ|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓說明|時數管理)$/i;
+  const TABLE_FIELD = /序號|項次|編號|學校名稱|單位名稱|備註|^[0-9０-９]+(?![0-9０-９]|學年度|年度|年)/;
   const MARGIN_NOISE = /^(?:[.\-－_‧·•]+|裝|訂|線|第\d+頁(?:[，,]共\d+頁)?)$/;
+
+  function titleEnd(line) {
+    return TITLE_END.test(line) || (line.endsWith('課程') && line.includes('培訓'));
+  }
 
   function headingLine(line) {
     return line.length >= 4 && line.length <= 100
@@ -24,11 +28,12 @@
           && headingLine(lines[index - 1]) && lines[index - 1].endsWith('競賽')) {
         candidates.push([index - 1, lines[index - 1] + line]);
       }
-      if (!headingLine(line) || !TITLE_END.test(line)) continue;
+      if (!headingLine(line) || !titleEnd(line)) continue;
       if (TABLE_FIELD.test(line) && /(?:數量|名額)$/.test(line)) continue;
       if (index > 0) {
         const prior = lines[index - 1];
-        if (headingLine(prior) && !TITLE_END.test(prior)
+        if (TABLE_FIELD.test(prior) && /^(?:(?:核定|配發|分配|補助)?數量|名額)$/.test(line)) continue;
+        if (headingLine(prior) && !titleEnd(prior)
             && !/(教育署|教育局|學校|大學|辦公室|基金會)$/.test(prior)
             && (/[」）)]$/.test(prior) || /(國民中小學|競賽|研習|工作坊|更新|採購|補助|建置|設備|計畫|系統|作業|開通|配發|授權)$/.test(prior)
                 || /^(?:操作說明|使用指南|開通流程|使用說明|操作手冊|使用手冊|教學手冊)$/.test(line)

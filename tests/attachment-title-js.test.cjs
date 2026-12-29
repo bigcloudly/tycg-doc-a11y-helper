@@ -119,6 +119,10 @@ test('PDF 辨識配發數量標題並排除表頭及資料列', async () => {
   assert.equal(await read(header, '1 範例學校 5'), '');
   assert.equal(await read('1 範例學校 5', header), '');
   assert.equal(await read('範例市授權核定結果', '項次', '單位名稱 名額'), '範例市授權核定結果');
+  for (const yearlyTitle of ['115年範例市授權配發數量', '１１５年度研習名額']) {
+    assert.equal(await read(yearlyTitle, header), yearlyTitle);
+  }
+  assert.equal(await read('序號 學校名稱', '配發數量', '1 範例學校 5'), '');
   assert.equal(await read('項次 學校名稱 配發數量'), '');
 });
 
