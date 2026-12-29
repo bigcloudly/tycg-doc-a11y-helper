@@ -79,7 +79,7 @@
         !node.matches?.('input[type="search"]') &&
         !copyToggle(node.closest?.(toggleSelector)) &&
         (hasCopyAttribute(node) || (node.matches?.(labels) && copy.test(labelText(node)))) &&
-        (!node.getClientRects || visible(node) || node.value ||
+        (!node.getClientRects || visible(node) || hasVisibleRecipientContent(node) || node.value ||
           [...(node.querySelectorAll?.('input, textarea') || [])].some(field => field.value) ||
           node.querySelector?.(addressSelector)));
   }
@@ -498,8 +498,9 @@
           input.closest?.(senderSelector + ', ' + auxiliarySelector)) return false;
       const label = input.getAttribute('aria-label') || '';
       if (/搜尋|\bsearch\b|自動完成|autocomplete/i.test(label)) return false;
-      const recipient = input.matches?.(recipientSelector) || input.closest?.(toSelector + ', ' + copySelector);
-      return Boolean(recipient && (input.closest?.(copySelector) || !input.getClientRects || visible(input)));
+      if (hasCopyAttribute(input) || input.closest?.(copySelector)) return true;
+      const recipient = input.matches?.(recipientSelector) || input.closest?.(toSelector);
+      return Boolean(recipient && (!input.getClientRects || visible(input)));
     });
     const existing = subject.value ? '主旨' :
       initial.input.value || hasResidue() || recipientChips(box, body, initial).size ? '收件人' :

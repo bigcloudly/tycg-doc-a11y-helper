@@ -466,11 +466,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
     content: { textContent: '內文', querySelectorAll: () => [] }
   });
   globalThis.document = { createElement: template };
-  const sharedRows = ['shared-to', 'shared-cc-value', 'shared-cc-chip', 'shared-visible-cc', 'shared-visible-bcc'];
+  const sharedRows = ['shared-to', 'shared-cc-value', 'shared-cc-chip', 'shared-child-cc', 'shared-visible-cc', 'shared-visible-bcc'];
   const gmailDom = [...sharedRows, 'gmail-text', 'gmail-div', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
   const existingDraft = ['body', 'existing', 'gmail-cc', 'gmail-bcc', 'gmail-chip', 'gmail-no-signature'];
   for (const scenario of [...gmailDom, '撰寫', 'Compose', '寫信', 'new-tab', 'user-compose', 'no-compose', 'auto-send', 'auto-late-undo', 'auto-initial-other', 'manual-before-send', 'auto-other', 'auto-missing', 'auto-drive', 'auto-escape', 'manual-late-close', 'manual-delay', 'manual-dialog', 'manual-escape', 'manual-send', 'manual-click-undo', 'manual-timeout', 'manual-close-click',
-    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'comma-label', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
+    'manual-discard-click', 'manual-other', 'manual-transient', 'manual-close', 'manual-undo', 'manual-discard', 'manual-save', 'peoplekit', 'comma-label', 'collapsed', 'shared-label', 'from-only', 'from-conflict', 'drive-name', 'invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'file-out', 'shared-bcc', 'empty-fail', 'removed', 'query', 'rewrite', 'drive-text', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'hidden-copy', 'unnamed', 'drive', 'share', 'adjacent', 'split', 'no-button', 'recipient-window', 'upload-window', 'input-detached', 'multiple', 'account', 'detached', 'missing', 'late-error', 'late-progress', 'input', 'drop', 'error', 'timeout', 'body', 'existing', 'wrong-file']) {
     globalThis.location = { href: 'https://mail.google.com/mail/u/0/' };
     const realDom = gmailDom.includes(scenario);
     const shared = sharedRows.includes(scenario);
@@ -578,11 +578,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           closest: selector => selector.includes('[name="' + name + '"]') ? group : null,
           contains: node => node.parentElement === group,
           querySelector: selector => selector.includes('[email]') ? chips.find(group.contains) : null,
-          querySelectorAll: selector => selector === 'input, textarea' ? [field] : []
+          querySelectorAll: selector => selector.startsWith('input, textarea') ? [field] : []
         };
         field.parentElement = group;
         field.closest = selector => group.closest(selector) || (selector.includes(', tr') ? row : null);
-        if (index) field.getClientRects = group.getClientRects;
+        if (index) field.getClientRects = scenario === 'shared-child-cc' && name === 'cc' ? () => [1] : group.getClientRects;
         return group;
       });
       recipient.getAttribute = key => key === 'peoplekit-id' ? 'to' : null;
@@ -769,6 +769,11 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
           if (scenario === 'move-bcc') chips[0].parentElement = bcc;
           if (scenario === 'subject-change') subject.value = '手動修改';
           if (scenario === 'body-change') body.textContent = '';
+          if (scenario === 'hidden-copy') {
+            unnamed.value = 'pending';
+            unnamed.getClientRects = () => [];
+            unnamed.getAttribute = key => key === 'aria-label' ? '副本' : null;
+          }
           if (scenario === 'unnamed') unnamed.value = 'pending';
           if (scenario === 'residue') bcc.value = 'pending';
           if (scenario === 'upload-window') subjects.push({ ...subject });
@@ -1043,7 +1048,7 @@ test('Gmail 模擬撰寫視窗逐筆建立收件人，格式化填入並掛載�
       clock.mock.restore();
       continue;
     }
-    if (['invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'rewrite', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'unnamed'].includes(scenario)) {
+    if (['invalid-chip', 'title-copy', 'move-cc', 'move-bcc', 'href', 'signature', 'hidden', 'moved', 'rewrite', 'cc', 'bcc', 'subject-change', 'body-change', 'residue', 'hidden-copy', 'unnamed'].includes(scenario)) {
       await assert.rejects(action, /草稿內容已變更/);
       clock.mock.restore();
       continue;
