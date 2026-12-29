@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
-from scripts.release import prepare_release_files
+from scripts.release import git_blob_oid, prepare_release_files
 
 from scripts.release import (
     parse_version, is_version_greater, update_manifest_version, update_readme_version
@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
                     error = "files changed" if fail == "edit" else "branch or HEAD changed"
                     with patch("scripts.release.check_release"), patch("builtins.input", side_effect=confirm):
                         if fail.startswith("cancel_"):
-                            self.assertFalse(prepare_release_files(*args))
+                            self.assertIsNone(prepare_release_files(*args))
                         else:
                             with self.assertRaisesRegex(ValueError, error):
                                 prepare_release_files(*args)
@@ -56,9 +56,42 @@ class ReleaseTests(unittest.TestCase):
                             prepare_release_files(*args)
                 else:
                     with patch("scripts.release.check_release"), patch("builtins.input", return_value="n"):
-                        self.assertFalse(prepare_release_files(*args))
+                        self.assertIsNone(prepare_release_files(*args))
                 for path, content in originals.items():
                     self.assertEqual(path.read_bytes(), content)
+
+    @patch("scripts.release.check_release")
+    def test_release_sha(self, check):
+        for case in ("dirty", "same", "valid", "parent", "extra", "manifest.json", "README.md"):
+            with self.subTest(case=case), TemporaryDirectory() as folder:
+                manifest = Path(folder) / "manifest.json"
+                readme = Path(folder) / "README.md"
+                manifest.write_bytes(b'{"version":"0.1.0"}')
+                readme.write_bytes('客製化版 **v0.1.0**\n'.encode())
+                files = (manifest.name, readme.name)
+                changes = "" if case == "same" else "\n".join(files)
+                run = Mock(side_effect=[
+                    "main", "base", "other" if case == "dirty" else "",
+                    "", "", changes, "", "new", "wrong" if case == "parent" else "base",
+                    "extra" if case == "extra" else changes,
+                    *("wrong" if case == path.name else git_blob_oid(path.read_bytes())
+                      for path in (manifest, readme)), "main", "new"
+                ])
+                args = (run, manifest, readme, "0.1.0", True, "release", "", "base")
+                if case == "dirty":
+                    with self.assertRaisesRegex(ValueError, "Unexpected staged files"):
+                        prepare_release_files(*args)
+                    self.assertFalse(any(call.args[:2] == ("git", "add") for call in run.call_args_list))
+                elif case in ("same", "valid"):
+                    self.assertEqual(prepare_release_files(*args), "base" if case == "same" else "new")
+                    if case == "valid":
+                        run.assert_any_call("git", "rev-parse", "new^")
+                        run.assert_any_call("git", "diff-tree", "--no-commit-id", "--name-only", "-r", "new")
+                        for name in files:
+                            run.assert_any_call("git", "rev-parse", f"new:{name}")
+                else:
+                    with self.assertRaisesRegex(ValueError, "Unexpected release commit"):
+                        prepare_release_files(*args)
 
     def test_parse_version(self):
         self.assertEqual(parse_version("0.2.65535"), (0, 2, 65535))

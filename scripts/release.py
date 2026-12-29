@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -89,9 +90,9 @@ def main():
         print(plan)
         return
 
-    if not prepare_release_files(run, manifest, readme, version, args.yes, message, plan, base_sha):
+    release_sha = prepare_release_files(run, manifest, readme, version, args.yes, message, plan, base_sha)
+    if not release_sha:
         return
-    release_sha = run("git", "rev-parse", "HEAD")
     tag_ref = f"refs/tags/{tag}"
     run("git", "tag", "-a", tag, release_sha, "-m", f"Release {tag}")
     if (run("git", "rev-parse", "refs/heads/main") != release_sha
@@ -99,6 +100,10 @@ def main():
         raise ValueError("Release refs changed")
     run("git", "push", "--atomic", "origin", "refs/heads/main:refs/heads/main",
         f"{tag_ref}:{tag_ref}")
+
+
+def git_blob_oid(data):
+    return hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
 
 
 def prepare_release_files(run, manifest, readme, version, yes, message, plan, base_sha):
@@ -115,22 +120,34 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
         if {path: path.read_bytes() for path in (manifest, readme)} != written:
             raise ValueError("Release files changed")
         if not yes and input("確認發佈請輸入 y ").strip() != "y":
-            return False
+            return None
         if (run("git", "branch", "--show-current") != "main"
                 or run("git", "rev-parse", "HEAD") != base_sha):
             raise ValueError("Release branch or HEAD changed")
         if {path: path.read_bytes() for path in (manifest, readme)} != written:
             raise ValueError("Release files changed")
-        staged = True
+        if run("git", "diff", "--cached", "--name-only"):
+            raise ValueError("Unexpected staged files")
         run("git", "add", *files)
+        staged = True
         run("git", "diff", "--cached", "--check")
         changes = set(run("git", "diff", "--cached", "--name-only").splitlines())
         if not changes.issubset(files):
             raise ValueError("Unexpected staged files")
-        if changes:
-            run("git", "commit", "-m", message, "--", *files)
+        if not changes:
+            committed = True
+            return base_sha
+        run("git", "commit", "-m", message, "--", *files)
+        release_sha = run("git", "rev-parse", "HEAD")
+        paths = zip(files, (manifest, readme))
+        if (run("git", "rev-parse", f"{release_sha}^") != base_sha
+                or not set(run("git", "diff-tree", "--no-commit-id", "--name-only",
+                               "-r", release_sha).splitlines()).issubset(files)
+                or any(run("git", "rev-parse", f"{release_sha}:{name}") != git_blob_oid(written[path])
+                       for name, path in paths)):
+            raise ValueError("Unexpected release commit")
         committed = True
-        return True
+        return release_sha
     finally:
         if not committed:
             try:
@@ -142,8 +159,10 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
                 for path, expected_bytes in written.items():
                     if path.read_bytes() == expected_bytes:
                         path.write_bytes(originals[path])
-                if staged and set(run("git", "diff", "--cached", "--name-only").splitlines()).issubset(files):
-                    run("git", "restore", "--staged", "--", *files)
+                if staged:
+                    for name, path in zip(files, (manifest, readme)):
+                        if run("git", "rev-parse", f":{name}") == git_blob_oid(written[path]):
+                            run("git", "restore", "--staged", "--", name)
 
 
 def check_release(run, plan):
