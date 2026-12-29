@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from scripts.release import prepare_release_files
 
 from scripts.release import (
@@ -11,7 +11,7 @@ from scripts.release import (
 
 class ReleaseTests(unittest.TestCase):
     def test_rollback(self):
-        for fail in (True, False):
+        for fail in (True, False, "branch", "head"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
                 manifest = Path(folder) / "manifest.json"
                 readme = Path(folder) / "README.md"
@@ -19,13 +19,21 @@ class ReleaseTests(unittest.TestCase):
                              readme: "客製化版 **v0.1.0**\r\n".encode()}
                 for path, content in originals.items():
                     path.write_bytes(content)
-                args = (lambda *args: "", manifest, readme, "0.2.0", False, "", "")
-                if fail:
+                run = Mock(side_effect=["feature" if fail == "branch" else "main",
+                                        "changed" if fail == "head" else "base"])
+                args = (run, manifest, readme, "0.2.0", False, "", "", "base")
+                if fail in ("branch", "head"):
+                    with patch("scripts.release.check_release"), patch("builtins.input", return_value="y"):
+                        with self.assertRaisesRegex(ValueError, "branch or HEAD changed"):
+                            prepare_release_files(*args)
+                    self.assertNotIn(("git", "add", "manifest.json", "README.md"),
+                                     [call.args for call in run.call_args_list])
+                elif fail:
                     with patch("scripts.release.update_manifest_version", side_effect=OSError):
                         with self.assertRaises(OSError):
                             prepare_release_files(*args)
                 else:
-                    with patch("builtins.input", return_value="n"):
+                    with patch("scripts.release.check_release"), patch("builtins.input", return_value="n"):
                         self.assertFalse(prepare_release_files(*args))
                 for path, content in originals.items():
                     self.assertEqual(path.read_bytes(), content)

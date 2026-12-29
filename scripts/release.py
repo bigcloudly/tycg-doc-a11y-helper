@@ -70,8 +70,9 @@ def main():
 
     if run("git", "branch", "--show-current") != "main" or run("git", "status", "--porcelain"):
         raise ValueError("請先切換至乾淨的 main")
+    base_sha = run("git", "rev-parse", "HEAD")
     remote = run("git", "ls-remote", "--heads", "origin", "refs/heads/main")
-    if remote != run("git", "rev-parse", "HEAD") + "\trefs/heads/main":
+    if remote != base_sha + "\trefs/heads/main":
         raise ValueError("請先同步 main 與 origin/main")
     manifest = ROOT / "manifest.json"
     readme = ROOT / "README.md"
@@ -88,13 +89,19 @@ def main():
         print(plan)
         return
 
-    if not prepare_release_files(run, manifest, readme, version, args.yes, message, plan):
+    if not prepare_release_files(run, manifest, readme, version, args.yes, message, plan, base_sha):
         return
-    run("git", "tag", "-a", tag, "-m", f"Release {tag}")
-    run("git", "push", "--atomic", "origin", "main", tag)
+    release_sha = run("git", "rev-parse", "HEAD")
+    tag_ref = f"refs/tags/{tag}"
+    run("git", "tag", "-a", tag, release_sha, "-m", f"Release {tag}")
+    if (run("git", "rev-parse", "refs/heads/main") != release_sha
+            or run("git", "rev-parse", tag_ref + "^{commit}") != release_sha):
+        raise ValueError("Release refs changed")
+    run("git", "push", "--atomic", "origin", "refs/heads/main:refs/heads/main",
+        f"{tag_ref}:{tag_ref}")
 
 
-def prepare_release_files(run, manifest, readme, version, yes, message, plan):
+def prepare_release_files(run, manifest, readme, version, yes, message, plan, base_sha):
     originals = {path: path.read_bytes() for path in (manifest, readme)}
     files = ["manifest.json", "README.md"]
     staged = committed = False
@@ -104,10 +111,16 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan):
         check_release(run, plan)
         if not yes and input("確認發佈請輸入 y ").strip() != "y":
             return False
+        if (run("git", "branch", "--show-current") != "main"
+                or run("git", "rev-parse", "HEAD") != base_sha):
+            raise ValueError("Release branch or HEAD changed")
         staged = True
         run("git", "add", *files)
         run("git", "diff", "--cached", "--check")
-        if run("git", "diff", "--cached", "--name-only"):
+        changes = set(run("git", "diff", "--cached", "--name-only").splitlines())
+        if not changes.issubset(files):
+            raise ValueError("Unexpected staged files")
+        if changes:
             run("git", "commit", "-m", message, "--", *files)
         committed = True
         return True

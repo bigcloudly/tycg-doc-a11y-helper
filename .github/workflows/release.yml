@@ -10,24 +10,29 @@ on:
         options: [DEFAULT_PUBLISH, STAGED_PUBLISH]
         default: DEFAULT_PUBLISH
 
-permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
-  release:
+  build:
+    permissions: { contents: read }
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      zip_name: ${{ steps.pack.outputs.zip_name }}
+      zip_sha256: ${{ steps.pack.outputs.zip_sha256 }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: JS syntax and unit tests
         run: |
-          for f in src/*.js scripts/cws-publish.cjs; do node --check "$f" || exit 1; done
+          for f in src/*.js scripts/*.cjs; do node --check "$f" || exit 1; done
           node - src/*.js src/*.html src/*.css tests/*.cjs tests/*.py scripts/*.cjs docs/*.md .env.example scripts/*.py scripts/*.cmd .github/workflows/*.yml manifest.json README.md ROADMAP.md AGENTS.md HANDOFF.md <<'NODE'
           const { readFileSync } = require('node:fs');
           const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -43,47 +48,93 @@ jobs:
           }
           NODE
           node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs tests/version-check.test.cjs tests/cws-publish.test.cjs
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Python attachment title and PDF merge tests
         run: |
           pip install pypdf
           python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/release_script_test.py -v
       - name: Check version and pack
+        id: pack
         run: |
           EXT_VERSION=$(python -c 'import json; from scripts.release import parse_version; v=json.load(open("manifest.json", encoding="utf-8"))["version"]; parse_version(v); print(v)')
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$EXT_VERSION" ]]; then
-            echo "Tag does not match manifest version"
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            ref="refs/tags/v$EXT_VERSION"
-            refs=$(git ls-remote origin "$ref^{}" "$ref") || exit 1
-            target=$(awk -v ref="$ref" '$2 == ref "^{}" { peeled=$1 } $2 == ref { base=$1 } END { print (peeled ? peeled : base) }' <<< "$refs")
-            if [[ -n "$target" ]]; then
-              if [[ "$target" != "$GITHUB_SHA" ]]; then
-                echo "Version tag points to a different commit" >&2
-                exit 1
-              fi
-            elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
-              echo "New releases require main" >&2
-              exit 1
-            fi
-          fi
+          ref="refs/tags/v$EXT_VERSION"
+          case "$GITHUB_EVENT_NAME" in
+            push) [[ "$GITHUB_REF" == "$ref" ]] || exit 1 ;;
+            workflow_dispatch) [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "$ref" ]] || exit 1 ;;
+            *) exit 1 ;;
+          esac
           python scripts/pack_extension.py
-          echo "EXT_VERSION=$EXT_VERSION" >> "$GITHUB_ENV"
-          echo "ZIP_PATH=release/tycg-doc-a11y-helper-v$EXT_VERSION.zip" >> "$GITHUB_ENV"
+          ZIP_NAME="tycg-doc-a11y-helper-v$EXT_VERSION.zip"
+          ZIP_PATH="release/$ZIP_NAME"
+          ZIP_SHA256=$(sha256sum "$ZIP_PATH" | awk '{print $1}')
+          [[ "$ZIP_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          {
+            echo "version=$EXT_VERSION"
+            echo "zip_name=$ZIP_NAME"
+            echo "zip_sha256=$ZIP_SHA256"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: release/${{ steps.pack.outputs.zip_name }}
+          if-no-files-found: error
 
-      - name: Publish GitHub Release
+  publish:
+    needs: build
+    permissions: { contents: write }
+    concurrency:
+      group: "release-v${{ needs.build.outputs.version }}"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: release
+      - name: Verify package and publish GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXT_VERSION: ${{ needs.build.outputs.version }}
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          ZIP_SHA256: ${{ needs.build.outputs.zip_sha256 }}
         run: |
-          tag="v$EXT_VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$ZIP_PATH" --clobber
+          [[ "$EXT_VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
+          [[ "$ZIP_NAME" == "tycg-doc-a11y-helper-v$EXT_VERSION.zip" ]] || exit 1
+          [[ "$ZIP_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          echo "$ZIP_SHA256  release/$ZIP_NAME" | sha256sum -c -
+
+          TAG="v$EXT_VERSION"
+          ref="refs/tags/$TAG"
+          tag_target() {
+            local refs
+            refs=$(git ls-remote origin "$ref^{}" "$ref") || return 1
+            awk -v ref="$ref" '$2 == ref "^{}" { peeled=$1 } $2 == ref { base=$1 } END { print (peeled ? peeled : base) }' <<< "$refs"
+          }
+          target=$(tag_target)
+          if [[ -z "$target" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 1
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$GITHUB_SHA"
+            target=$(tag_target)
+          fi
+          [[ "$target" == "$GITHUB_SHA" ]] || exit 1
+
+          if ! gh release view "$TAG" >/dev/null; then
+            gh release create "$TAG" "release/$ZIP_NAME" --verify-tag --title "$TAG" --generate-notes
           else
-            gh release create "$tag" "$ZIP_PATH" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+            assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            if grep -Fxq -- "$ZIP_NAME" <<< "$assets"; then
+              gh release download "$TAG" --pattern "$ZIP_NAME" --output "$RUNNER_TEMP/existing.zip"
+              echo "$ZIP_SHA256  $RUNNER_TEMP/existing.zip" | sha256sum -c -
+            else
+              gh release upload "$TAG" "release/$ZIP_NAME"
+            fi
           fi
 
       - name: Submit to Chrome Web Store
@@ -93,6 +144,8 @@ jobs:
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          CWS_EXPECTED_VERSION: ${{ needs.build.outputs.version }}
           CWS_PUBLISH_TYPE: ${{ inputs.publish_type || 'DEFAULT_PUBLISH' }}
         run: |
           missing=()
@@ -100,8 +153,8 @@ jobs:
             if [[ -z "${!key}" ]]; then missing+=("$key"); fi
           done
           if (( ${#missing[@]} )); then
-            echo "缺少 ${missing[*]}。設定 GitHub Secrets 後，請手動執行 Release（workflow_dispatch）補送審。" >> "$GITHUB_STEP_SUMMARY"
+            echo "Missing GitHub Secrets: ${missing[*]}" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          node scripts/cws-publish.cjs "$ZIP_PATH"
-          echo "v$EXT_VERSION 已送交 Chrome Web Store 審查（$CWS_PUBLISH_TYPE）。" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/cws-publish.cjs "release/$ZIP_NAME"
+          echo "Submitted v$CWS_EXPECTED_VERSION to Chrome Web Store ($CWS_PUBLISH_TYPE)" >> "$GITHUB_STEP_SUMMARY"

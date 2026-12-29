@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { extname } = require('node:path');
+const path = require('node:path');
 
 function validateConfig(env) {
   const config = {};
@@ -23,10 +23,37 @@ function validateConfig(env) {
   return config;
 }
 
-function validateZipPath(zipPath) {
-  const stat = typeof zipPath === 'string' && fs.lstatSync(zipPath, { throwIfNoEntry: false });
-  if (!stat?.isFile() || extname(zipPath) !== '.zip' || !stat.size)
-    throw new Error('Invalid ZIP file');
+const zipName = /^tycg-doc-a11y-helper-v(\d+\.\d+\.\d+)\.zip$/;
+
+function readValidatedZip(zipPath, { releaseDir = path.resolve(__dirname, '..', 'release'),
+  expectedVersion } = {}) {
+  const invalid = () => new Error('Invalid ZIP file');
+  if (typeof zipPath !== 'string' || zipPath.split(/[\\/]/).includes('..')) throw invalid();
+  const resolvedPath = path.resolve(zipPath);
+  const name = path.basename(resolvedPath);
+  if (!zipName.test(name) || (expectedVersion !== undefined &&
+      name !== 'tycg-doc-a11y-helper-v' + expectedVersion + '.zip')) throw invalid();
+  const root = fs.realpathSync(releaseDir);
+  const relative = path.relative(root, resolvedPath);
+  if (!relative || path.isAbsolute(relative) || relative.split(path.sep).includes('..'))
+    throw invalid();
+  for (let current = resolvedPath; ; current = path.dirname(current)) {
+    if (fs.lstatSync(current).isSymbolicLink()) throw invalid();
+    if (current === path.dirname(current)) break;
+  }
+  if (fs.realpathSync(resolvedPath) !== resolvedPath) throw invalid();
+  const fd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size <= 0) throw invalid();
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function validateZipPath(zipPath, options) {
+  readValidatedZip(zipPath, options);
 }
 
 async function request(fetchImpl, url, options, label) {
@@ -62,13 +89,16 @@ function endpoint(config, action) {
   return `https://chromewebstore.googleapis.com${prefix}/v2/publishers/${config.publisherId}/items/${config.extensionId}:${action}`;
 }
 
-async function uploadPackage(config, accessToken, zipBuffer, fetchImpl) {
+async function uploadPackage(config, accessToken, zipBuffer, fetchImpl, expectedVersion) {
   const data = await request(fetchImpl, endpoint(config, 'upload'), {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/zip' },
     body: zipBuffer
   }, 'Upload');
-  if (data.uploadState === 'FAILED') throw new Error('Upload failed');
+  if (data.uploadState === 'FAILED' ||
+      ('itemId' in data && data.itemId !== config.extensionId) ||
+      (expectedVersion !== undefined && 'crxVersion' in data && data.crxVersion !== expectedVersion))
+    throw new Error('Upload failed');
   return data;
 }
 
@@ -84,10 +114,11 @@ async function waitForUploadReady(config, accessToken, initialUpload, fetchImpl,
     await sleep(intervalMs);
     const data = await request(fetchImpl, endpoint(config, 'fetchStatus'), {
       method: 'GET', headers: { Authorization: 'Bearer ' + accessToken }
-    }, 'Upload status');
-    const current = data.lastAsyncUploadState ?? data.uploadState;
+    }, 'Upload');
+    if ('itemId' in data && data.itemId !== config.extensionId) throw new Error('Upload failed');
+    const current = data.lastAsyncUploadState;
     if (current === 'SUCCEEDED') return current;
-    if (!['IN_PROGRESS', 'UPLOAD_IN_PROGRESS'].includes(current)) throw new Error('Upload failed');
+    if (current !== 'IN_PROGRESS') throw new Error('Upload failed');
   }
   throw new Error('Upload timeout');
 }
@@ -104,18 +135,19 @@ async function publishItem(config, accessToken, fetchImpl) {
   return data.state;
 }
 
-async function publishZipToChromeWebStore({ zipPath, env, fetchImpl = fetch, pollOptions }) {
+async function publishZipToChromeWebStore({ zipPath, env, fetchImpl = fetch, pollOptions,
+  releaseDir, expectedVersion = env.CWS_EXPECTED_VERSION }) {
   const config = validateConfig(env);
-  validateZipPath(zipPath);
-  const zip = fs.readFileSync(zipPath);
+  const zip = readValidatedZip(zipPath, { releaseDir, expectedVersion });
+  const version = expectedVersion ?? zipName.exec(path.basename(zipPath))[1];
   const token = await exchangeAccessToken(config, fetchImpl);
-  const upload = await uploadPackage(config, token, zip, fetchImpl);
+  const upload = await uploadPackage(config, token, zip, fetchImpl, version);
   const uploadState = await waitForUploadReady(config, token, upload, fetchImpl, pollOptions);
   const publishState = await publishItem(config, token, fetchImpl);
   return { uploadState, publishState, itemId: config.extensionId };
 }
 
-module.exports = { validateConfig, validateZipPath, exchangeAccessToken, uploadPackage,
+module.exports = { validateConfig, validateZipPath, readValidatedZip, exchangeAccessToken, uploadPackage,
   waitForUploadReady, publishItem, publishZipToChromeWebStore };
 
 if (require.main === module) {
