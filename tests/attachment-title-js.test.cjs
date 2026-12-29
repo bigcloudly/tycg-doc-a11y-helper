@@ -105,6 +105,23 @@ async function checkFont(font) {
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf), '桃園研習簡章');
 }
 
+test('PDF 辨識配發數量標題並排除表頭及資料列', async () => {
+  const title = '範例市智慧教學系統授權核定配發數量';
+  const header = '序號 學校名稱 配發數量 備註';
+  const read = (...lines) => {
+    const content = lines.map(line => {
+      const hex = Buffer.from(line, 'utf16le').swap16().toString('hex');
+      return '<FEFF' + hex + '> Tj';
+    }).join(' T* ');
+    return api.extractAttachmentTitleFromBytes(Buffer.from('%PDF-1.4\n<<>>stream\nBT ' + content + ' ET\nendstream'));
+  };
+  assert.equal(await read(title, header), title);
+  assert.equal(await read(header, '1 範例學校 5'), '');
+  assert.equal(await read('1 範例學校 5', header), '');
+  assert.equal(await read('範例市授權核定結果', '項次', '單位名稱 名額'), '範例市授權核定結果');
+  assert.equal(await read('項次 學校名稱 配發數量'), '');
+});
+
 test('PDF 支援 UTF-16BE BOM，無文字的掃描檔保留空標題', async () => {
   const pdf = content => Buffer.from('%PDF-1.4\n<<>>stream\n' + content + '\nendstream');
   assert.equal(await api.extractAttachmentTitleFromBytes(pdf('BT <FEFF78147FD27C217AE0> Tj ET')), '研習簡章');
@@ -175,4 +192,14 @@ test('公文附件標題優先於頁首，跨行保留完整名稱', async () =>
     assert.equal(await api.extractAttachmentTitleFromBytes(Buffer.from('頁首文字\n' + title)), title);
   }
   assert.equal(await api.extractAttachmentTitleFromBytes(Buffer.from('系統授權配發及開通\n操作說明')), '系統授權配發及開通操作說明');
+});
+
+test('合併引號結尾的計畫名稱與下一行課程表標題', () => {
+  const text = [
+    '範例市 115 年「中小學數位學習實施計畫」',
+    '數位內容與教學軟體-Hiteach 增能研習課程表',
+    '壹、活動目的：',
+  ].join('\n');
+  assert.equal(api.extractContentHeading(text),
+    '範例市115年「中小學數位學習實施計畫」數位內容與教學軟體-Hiteach增能研習課程表');
 });
