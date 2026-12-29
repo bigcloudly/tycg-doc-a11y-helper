@@ -39,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()), [path])
 
     def test_rollback(self):
-        for fail in (True, False, "branch", "head", "edit", "check_edit", "cancel_edit", "cancel_branch"):
+        for fail in (True, False, "before_write", "branch", "head", "edit", "check_edit", "cancel_edit", "cancel_branch"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
                 manifest = Path(folder) / "manifest.json"
                 readme = Path(folder) / "README.md"
@@ -51,7 +51,21 @@ class ReleaseTests(unittest.TestCase):
                 head = "changed" if fail == "head" else "base"
                 run = Mock(side_effect=["oid"] * 4 + [branch, head] * 2)
                 args = (run, manifest, readme, "0.2.0", False, "", "", "base")
-                if fail == "check_edit":
+                if fail == "before_write":
+                    def edit_after_base_check(*command, **kwargs):
+                        if command[-1] == "--show-current":
+                            return "main"
+                        if command[-1] == "HEAD":
+                            return "base"
+                        if command[-1] == "base:README.md":
+                            originals[manifest] = b'{"version":"0.1.0","external":true}'
+                            manifest.write_bytes(originals[manifest])
+                        return "oid"
+
+                    run.side_effect = edit_after_base_check
+                    with self.assertRaisesRegex(ValueError, "^Release files changed$"):
+                        prepare_release_files(*args)
+                elif fail == "check_edit":
                     def external_edit(run, plan):
                         originals[manifest] = b'{"version":"0.2.0","external":true}\r\n'
                         manifest.write_bytes(originals[manifest])

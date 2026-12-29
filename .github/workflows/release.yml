@@ -54,7 +54,15 @@ jobs:
           python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/release_script_test.py -v
       - name: Check version and pack
         id: pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq '.status')
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "Commit is outside main history" >&2
+            exit 1
+          fi
+
           EXT_VERSION=$(python -c 'import json; from scripts.release import parse_version; v=json.load(open("manifest.json", encoding="utf-8"))["version"]; parse_version(v); print(v)')
           ref="refs/tags/v$EXT_VERSION"
           case "$GITHUB_EVENT_NAME" in

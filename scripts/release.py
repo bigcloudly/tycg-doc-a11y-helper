@@ -39,23 +39,27 @@ def _atomic_write_utf8(path, content):
         raise
 
 
-def update_manifest_version(manifest_path, new_version):
+def update_manifest_version(manifest_path, new_version, expected_bytes=None):
     parse_version(new_version)
     path = Path(manifest_path)
-    source = path.read_bytes().decode("utf-8-sig")
+    source = (path.read_bytes() if expected_bytes is None else expected_bytes).decode("utf-8-sig")
     current = json.loads(source)["version"]
     pattern = r'("version"\s*:\s*")' + re.escape(current) + '"'
     updated, count = re.subn(pattern, lambda m: m[1] + new_version + '"', source)
     if count != 1 or json.loads(updated)["version"] != new_version:
         raise ValueError("無法唯一識別 manifest 版本")
     updated = updated.replace("\r\n", "\n")
+    updated_bytes = updated.encode("utf-8")
+    if expected_bytes is not None and path.read_bytes() != expected_bytes:
+        raise ValueError("Release files changed")
     _atomic_write_utf8(path, updated)
+    return updated_bytes
 
 
-def update_readme_version(readme_path, new_version):
+def update_readme_version(readme_path, new_version, expected_bytes=None):
     parse_version(new_version)
     path = Path(readme_path)
-    source = path.read_bytes().decode("utf-8-sig")
+    source = (path.read_bytes() if expected_bytes is None else expected_bytes).decode("utf-8-sig")
     updated, count = re.subn(
         r"客製化版 \*\*v[0-9]+\.[0-9]+\.[0-9]+\*\*",
         f"客製化版 **v{new_version}**", source
@@ -63,7 +67,11 @@ def update_readme_version(readme_path, new_version):
     if not count:
         raise ValueError("README.md 缺少版本標記")
     updated = updated.replace("\r\n", "\n")
+    updated_bytes = updated.encode("utf-8")
+    if expected_bytes is not None and path.read_bytes() != expected_bytes:
+        raise ValueError("Release files changed")
     _atomic_write_utf8(path, updated)
+    return updated_bytes
 
 
 def run_cmd(args, cwd, input_bytes=None):
@@ -111,11 +119,12 @@ def main():
         return
     tag_ref = f"refs/tags/{tag}"
     run("git", "tag", "-a", tag, release_sha, "-m", f"Release {tag}")
+    tag_oid = run("git", "rev-parse", tag_ref)
     if (run("git", "rev-parse", "refs/heads/main") != release_sha
-            or run("git", "rev-parse", tag_ref + "^{commit}") != release_sha):
+            or run("git", "rev-parse", f"{tag_oid}^{{commit}}") != release_sha):
         raise ValueError("Release refs changed")
-    run("git", "push", "--atomic", "origin", "refs/heads/main:refs/heads/main",
-        f"{tag_ref}:{tag_ref}")
+    run("git", "push", "--atomic", "origin", f"{release_sha}:refs/heads/main",
+        f"{tag_oid}:{tag_ref}")
 
 
 def git_blob_oid(run, name, data):
@@ -131,10 +140,8 @@ def prepare_release_files(run, manifest, readme, version, yes, message, plan, ba
     written = {}
     staged = committed = False
     try:
-        update_readme_version(readme, version)
-        written[readme] = readme.read_bytes()
-        update_manifest_version(manifest, version)
-        written[manifest] = manifest.read_bytes()
+        written[readme] = update_readme_version(readme, version, originals[readme])
+        written[manifest] = update_manifest_version(manifest, version, originals[manifest])
         check_release(run, plan)
         if {path: path.read_bytes() for path in (manifest, readme)} != written:
             raise ValueError("Release files changed")
