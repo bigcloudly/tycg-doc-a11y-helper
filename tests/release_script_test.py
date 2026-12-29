@@ -11,7 +11,7 @@ from scripts.release import (
 
 class ReleaseTests(unittest.TestCase):
     def test_rollback(self):
-        for fail in (True, False, "branch", "head", "edit"):
+        for fail in (True, False, "branch", "head", "edit", "cancel_edit", "cancel_branch"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
                 manifest = Path(folder) / "manifest.json"
                 readme = Path(folder) / "README.md"
@@ -19,19 +19,26 @@ class ReleaseTests(unittest.TestCase):
                              readme: "客製化版 **v0.1.0**\r\n".encode()}
                 for path, content in originals.items():
                     path.write_bytes(content)
-                run = Mock(side_effect=["feature" if fail == "branch" else "main",
-                                        "changed" if fail == "head" else "base"])
+                branch = "feature" if fail in ("branch", "cancel_branch") else "main"
+                head = "changed" if fail == "head" else "base"
+                run = Mock(side_effect=[branch, head] * 2)
                 args = (run, manifest, readme, "0.2.0", False, "", "", "base")
-                if fail in ("branch", "head", "edit"):
+                if isinstance(fail, str):
                     def confirm(prompt):
-                        manifest.write_bytes(b"external")
-                        originals.update({path: path.read_bytes() for path in originals})
-                        return "y"
+                        if fail in ("edit", "cancel_edit"):
+                            originals[manifest] = b'{"version":"0.2.0","external":true}\r\n'
+                            manifest.write_bytes(originals[manifest])
+                        else:
+                            originals.update({path: path.read_bytes() for path in originals})
+                        return "n" if fail.startswith("cancel_") else "y"
 
                     error = "files changed" if fail == "edit" else "branch or HEAD changed"
                     with patch("scripts.release.check_release"), patch("builtins.input", side_effect=confirm):
-                        with self.assertRaisesRegex(ValueError, error):
-                            prepare_release_files(*args)
+                        if fail.startswith("cancel_"):
+                            self.assertFalse(prepare_release_files(*args))
+                        else:
+                            with self.assertRaisesRegex(ValueError, error):
+                                prepare_release_files(*args)
                     self.assertNotIn(("git", "add", "manifest.json", "README.md"),
                                      [call.args for call in run.call_args_list])
                 elif fail:
