@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,6 +25,20 @@ def is_version_greater(new_ver, current_ver):
     return parse_version(new_ver) > parse_version(current_ver)
 
 
+def _atomic_write_utf8(path, content):
+    path = Path(path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(content.encode("utf-8"))
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def update_manifest_version(manifest_path, new_version):
     parse_version(new_version)
     path = Path(manifest_path)
@@ -33,7 +48,8 @@ def update_manifest_version(manifest_path, new_version):
     updated, count = re.subn(pattern, lambda m: m[1] + new_version + '"', source)
     if count != 1 or json.loads(updated)["version"] != new_version:
         raise ValueError("無法唯一識別 manifest 版本")
-    path.write_text(updated, encoding="utf-8", newline="\n")
+    updated = updated.replace("\r\n", "\n")
+    _atomic_write_utf8(path, updated)
 
 
 def update_readme_version(readme_path, new_version):
@@ -46,7 +62,8 @@ def update_readme_version(readme_path, new_version):
     )
     if not count:
         raise ValueError("README.md 缺少版本標記")
-    path.write_text(updated, encoding="utf-8", newline="\n")
+    updated = updated.replace("\r\n", "\n")
+    _atomic_write_utf8(path, updated)
 
 
 def run_cmd(args, cwd, input_bytes=None):
@@ -108,6 +125,9 @@ def git_blob_oid(run, name, data):
 def prepare_release_files(run, manifest, readme, version, yes, message, plan, base_sha):
     originals = {path: path.read_bytes() for path in (manifest, readme)}
     files = ["manifest.json", "README.md"]
+    for name, path in zip(files, (manifest, readme)):
+        if git_blob_oid(run, name, originals[path]) != run("git", "rev-parse", f"{base_sha}:{name}"):
+            raise ValueError("Release files changed")
     written = {}
     staged = committed = False
     try:

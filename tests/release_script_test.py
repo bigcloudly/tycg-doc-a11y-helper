@@ -5,11 +5,39 @@ from unittest.mock import Mock, patch
 from scripts.release import prepare_release_files
 
 from scripts.release import (
-    parse_version, is_version_greater, update_manifest_version, update_readme_version
+    _atomic_write_utf8, parse_version, is_version_greater, update_manifest_version, update_readme_version
 )
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_changed_original_before_write(self):
+        for index in (1, 3):
+            with self.subTest(index=index), TemporaryDirectory() as folder:
+                manifest = Path(folder) / "manifest.json"
+                readme = Path(folder) / "README.md"
+                originals = {manifest: b'{"version":"0.1.0"}', readme: "客製化版 **v0.1.0**".encode()}
+                for path, content in originals.items():
+                    path.write_bytes(content)
+                oids = ["oid"] * 4
+                oids[index] = "different"
+                run = Mock(side_effect=oids)
+                with patch("scripts.release._atomic_write_utf8") as write:
+                    with self.assertRaisesRegex(ValueError, "^Release files changed$"):
+                        prepare_release_files(run, manifest, readme, "0.2.0", False, "", "", "base")
+                    write.assert_not_called()
+                for path, content in originals.items():
+                    self.assertEqual(path.read_bytes(), content)
+
+    def test_atomic_replace_failure(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "README.md"
+            path.write_bytes(b"original")
+            with patch("scripts.release.os.replace", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    _atomic_write_utf8(path, "updated")
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+
     def test_rollback(self):
         for fail in (True, False, "branch", "head", "edit", "check_edit", "cancel_edit", "cancel_branch"):
             with self.subTest(fail=fail), TemporaryDirectory() as folder:
@@ -21,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
                     path.write_bytes(content)
                 branch = "feature" if fail in ("branch", "cancel_branch") else "main"
                 head = "changed" if fail == "head" else "base"
-                run = Mock(side_effect=[branch, head] * 2)
+                run = Mock(side_effect=["oid"] * 4 + [branch, head] * 2)
                 args = (run, manifest, readme, "0.2.0", False, "", "", "base")
                 if fail == "check_edit":
                     def external_edit(run, plan):
@@ -71,7 +99,7 @@ class ReleaseTests(unittest.TestCase):
                 files = (manifest.name, readme.name)
                 changes = "" if case == "same" else "\n".join(files)
                 run = Mock(side_effect=[
-                    "main", "base", "other" if case == "dirty" else "",
+                    "oid", "oid", "oid", "oid", "main", "base", "other" if case == "dirty" else "",
                     "", "", changes, "oid", "oid", "oid", "oid", "", "new", "wrong" if case == "parent" else "base",
                     "extra" if case == "extra" else changes,
                     *("wrong" if case == path.name and index == 0 else "oid"
