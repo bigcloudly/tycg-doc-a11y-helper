@@ -25,12 +25,18 @@ var SchoolSiteHelper = (() => {
       throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
     }
     if (entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
+    const keys = [...entry.searchParams.keys()];
+    const single = (name, expected) => {
+      const values = entry.searchParams.getAll(name);
+      return values.length === 1 && values[0] === expected
+        && keys.filter(key => key.toLowerCase() === name).length === 1;
+    };
+    if (keys.some(key => /^(?:content_id|nsn)$/i.test(key))) {
+      throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
+    }
     const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
-      && entry.searchParams.get('op') === 'school_content_create'
-      && entry.searchParams.get('type') === 'news'
-      && !entry.searchParams.get('content_id');
-    const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname)
-      && !entry.searchParams.get('nsn');
+      && single('op', 'school_content_create') && single('type', 'news');
+    const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname);
     if (!school && !tadnews) throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
     return { site, entry };
   }

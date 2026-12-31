@@ -6,6 +6,9 @@ let savedAnnouncementEntry = '';
 let prepared = null;
 let parentDraftReceived = false;
 let connectInFlight = null;
+let schoolSettingsVersion = 0;
+let pendingSchoolReconnect = false;
+const schoolChangedKeys = new Set();
 let syncingFromPreview = false;
 let lastPublished = null;
 let currentDraftMeta = { archiveFolder: '', rootFolder: '', documentNo: '', mergedFilename: '' };
@@ -140,7 +143,7 @@ async function hasPermission(url) {
 async function authorize() {
   const url = siteUrl();
   if (!await chrome.permissions.request({origins:[`${url.origin}/*`]})) throw new Error('尚未授權學校網站。');
-  await chrome.storage.local.set({announcementSite:url.href});
+  if ($('site') && $('entry')) await chrome.storage.local.set({announcementSite:url.href});
   return url;
 }
 function announcementEntry() {
@@ -150,8 +153,18 @@ function announcementEntry() {
   if (typeof SchoolSiteHelper !== 'undefined') return SchoolSiteHelper.parseAnnouncementEntryUrl(site.href, raw).entry;
   const entry = new URL(raw);
   if(entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
-  const school = /\/modules\/school\/index\.php$/.test(entry.pathname) && entry.searchParams.get('op') === 'school_content_create' && entry.searchParams.get('type') === 'news' && !entry.searchParams.get('content_id');
-  const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname) && !entry.searchParams.get('nsn');
+  const keys = [...entry.searchParams.keys()];
+  const single = (name, expected) => {
+    const values = entry.searchParams.getAll(name);
+    return values.length === 1 && values[0] === expected
+      && keys.filter(key => key.toLowerCase() === name).length === 1;
+  };
+  if (keys.some(key => /^(?:content_id|nsn)$/i.test(key))) {
+    throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
+  }
+  const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
+    && single('op', 'school_content_create') && single('type', 'news');
+  const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname);
   if(!school && !tadnews) throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
   return entry;
 }
@@ -910,9 +923,11 @@ async function collectSelectedAttachments() {
   }
   return files;
 }
-async function inspectViaFetch(entry) {
+async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion) {
+  if (settingsVersion !== schoolSettingsVersion) return false;
   inspected = null;
   const { parsed } = await fetchAnnouncementForm(entry);
+  if (settingsVersion !== schoolSettingsVersion) return false;
   renderChoices('tags', parsed.snapshot.tags);
   renderChoices('groups', parsed.snapshot.groups);
   const appliedLast = applyRememberedChoiceIfEnabled();
@@ -1017,9 +1032,11 @@ async function publishDirectly(entry, payload, attachments = [], unchanged = () 
   const editUrl = deriveEditUrl(entry, resultUrl, resultDoc);
   return { ok: true, url: resultUrl, editUrl, attachmentCount: attachments.length };
 }
-async function inspect() {
+async function inspect(settingsVersion = schoolSettingsVersion) {
+  if (settingsVersion !== schoolSettingsVersion) return false;
   inspected=null;
   const data=await run('inspect');
+  if (settingsVersion !== schoolSettingsVersion) return false;
   renderChoices('tags',data.tags); renderChoices('groups',data.groups);
   const appliedLast = applyRememberedChoiceIfEnabled();
   renderPresets();
@@ -1032,12 +1049,14 @@ async function inspect() {
 // Returning from the school login needs no button: try quietly until the form can be read.
 let lastLoginRetry = 0;
 async function retryAfterLogin() {
+  const settingsVersion = schoolSettingsVersion;
   if (inspected || connectInFlight || typeof fetch !== 'function' || Date.now() - lastLoginRetry < 1500) return;
   let entry;
   try { entry = announcementEntry(); } catch { return; }
   lastLoginRetry = Date.now();
   if (!await hasPermission(siteUrl()) || inspected || connectInFlight) return;
-  connectInFlight = inspectViaFetch(entry).catch(() => {}).finally(() => { connectInFlight = null; });
+  if (settingsVersion !== schoolSettingsVersion) return;
+  connectInFlight = inspectViaFetch(entry, settingsVersion).catch(() => {}).finally(finishSchoolConnection);
   await connectInFlight;
 }
 document.addEventListener?.('visibilitychange', () => { if (!document.hidden) retryAfterLogin(); });
@@ -1051,43 +1070,65 @@ if ($('title-toggle')) handle('title-toggle', () => {
   $('title').value = $('title').value === originalTitle ? tidyTitle(originalTitle) : originalTitle;
   showTitleChoice();
 });
-async function openBackgroundTabAndInspect(entry) {
+async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettingsVersion) {
+  if (settingsVersion !== schoolSettingsVersion) return false;
   report('正在背景開啟學校公告頁並讀取標籤／群組（無需切換分頁）…');
   const tab = await chrome.tabs.create({url:entry.href, active:false});
   try {
     await waitForTabComplete(tab.id);
+    if (settingsVersion !== schoolSettingsVersion) return false;
     const tabs = await querySchoolTabs(entry.origin);
+    if (settingsVersion !== schoolSettingsVersion) return false;
     if (tabs.length) renderTabOptions(tabs, tab.id);
     else $('tab').replaceChildren(new Option('背景公告分頁', tab.id));
     $('tab').value = String(tab.id);
     try {
-      return await inspect();
+      return await inspect(settingsVersion);
     } catch (firstError) {
+      if (settingsVersion !== schoolSettingsVersion) return false;
       await sleep(400);
-      return await inspect();
+      return await inspect(settingsVersion);
     }
   } catch (error) {
     if (chrome.tabs?.remove) chrome.tabs.remove(tab.id).catch(()=>{});
+    if (settingsVersion !== schoolSettingsVersion) return false;
     if (/找不到公告表單|分頁已離開指定學校/.test(error.message)) {
       throw new Error('學校網站尚未登入或已導向登入頁，請先按「開啟學校登入」完成登入，回到這裡會自動讀取標籤。');
     }
     throw error;
   }
 }
+function reconnectSchool() {
+  if (savedAnnouncementSite && savedAnnouncementEntry) {
+    connectAndInspect({ autoOpen: false, requestPermission: false }).catch(() => {});
+  }
+}
+function finishSchoolConnection() {
+  connectInFlight = null;
+  if (pendingSchoolReconnect) {
+    pendingSchoolReconnect = false;
+    reconnectSchool();
+  }
+}
 async function connectAndInspect({autoOpen = true, requestPermission = true} = {}) {
   if (connectInFlight) return connectInFlight;
+  const settingsVersion = schoolSettingsVersion;
   connectInFlight = (async () => {
     const url = requestPermission ? await authorize() : siteUrl();
     if (!requestPermission && !await hasPermission(url)) return false;
+    if (settingsVersion !== schoolSettingsVersion) return false;
     const entry = announcementEntry();
-    await chrome.storage.local.set({announcementSite:url.href, announcementEntry:entry.href});
+    if ($('site') && $('entry')) {
+      await chrome.storage.local.set({announcementSite:url.href, announcementEntry:entry.href});
+    }
     const tabs = await querySchoolTabs(url.origin);
+    if (settingsVersion !== schoolSettingsVersion) return false;
     if (tabs.length) renderTabOptions(tabs, $('tab').value);
     if (typeof fetch === 'function') {
       try {
-        await inspectViaFetch(entry);
-        return true;
+        return Boolean(await inspectViaFetch(entry, settingsVersion));
       } catch (fetchError) {
+        if (settingsVersion !== schoolSettingsVersion) return false;
         if (/尚未登入|導向登入頁|找不到公告表單|編輯既有公告/.test(fetchError.message)) throw fetchError;
       }
     }
@@ -1100,20 +1141,21 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
       renderTabOptions(tabs, target.id);
       try {
         await waitForTabComplete(target.id);
-        await inspect();
-        return true;
+        return Boolean(await inspect(settingsVersion));
       } catch (error) {
+        if (settingsVersion !== schoolSettingsVersion) return false;
         if (!autoOpen) throw error;
       }
     }
     if (!autoOpen) {
       renderTabOptions(tabs, current);
-      await inspect();
-      return true;
+      return Boolean(await inspect(settingsVersion));
     }
-    await openBackgroundTabAndInspect(entry);
-    return true;
-  })().finally(() => { connectInFlight = null; });
+    return Boolean(await openBackgroundTabAndInspect(entry, settingsVersion));
+  })().catch(error => {
+    if (settingsVersion !== schoolSettingsVersion) return false;
+    throw error;
+  }).finally(finishSchoolConnection);
   return connectInFlight;
 }
 async function fillWithRetry(tabId, payload) {
@@ -1134,21 +1176,45 @@ async function fillWithRetry(tabId, payload) {
 // Opening a tab needs no school host permission. Request it only when reading
 // or filling the school form, so sign-in remains available before authorization.
 if ($('open-school-settings')) handle('open-school-settings', async () => {
-  try {
-    const result = await chrome.runtime.sendMessage({ type: 'OPEN_PANEL_OPTIONS' });
-    if (result?.ok !== false) return;
-  } catch {}
-  await chrome.runtime.openOptionsPage?.();
+  const reply = chrome.runtime?.sendMessage
+    ? await chrome.runtime.sendMessage({ type: 'OPEN_PANEL_OPTIONS' }).catch(() => null)
+    : null;
+  if (!reply?.ok) {
+    if (chrome.runtime?.openOptionsPage) await chrome.runtime.openOptionsPage();
+    else throw new Error('無法開啟設定頁，請從擴充功能選單開啟「面板與系統設定」。');
+  }
 });
-handle('login',async()=>{ const url=siteUrl(); await chrome.storage.local.set({announcementSite:url.href}); await chrome.tabs.create({url:url.href}); report('已開啟學校網站，請從網站登入。登入後若尚未設定新增公告網址，請將完整網址貼至「面板與系統設定」；已填過網址時，回到這裡會自動讀取標籤。'); });
+async function refreshSavedSchoolSettings() {
+  if ($('site') && $('entry')) return;
+  const version = schoolSettingsVersion;
+  const data = await chrome.storage.local.get(['announcementSite', 'announcementEntry']);
+  if (version !== schoolSettingsVersion) return;
+  schoolChangedKeys.add('announcementSite');
+  schoolChangedKeys.add('announcementEntry');
+  applySchoolSettings({ announcementSite: data.announcementSite, announcementEntry: data.announcementEntry });
+}
+handle('login',async()=>{
+  await refreshSavedSchoolSettings();
+  const url = siteUrl();
+  if ($('site') && $('entry')) await chrome.storage.local.set({announcementSite:url.href});
+  await chrome.tabs.create({url:url.href});
+  report('已開啟學校網站，請從網站登入。登入後若尚未設定新增公告網址，請將完整網址貼至「面板與系統設定」；已填過網址時，回到這裡會自動讀取標籤。');
+});
 handle('open',async()=>{
+  await refreshSavedSchoolSettings();
+  const settingsVersion = schoolSettingsVersion;
   const entry=announcementEntry();
-  await chrome.storage.local.set({announcementSite:siteUrl().href,announcementEntry:entry.href});
+  if ($('site') && $('entry')) {
+    await chrome.storage.local.set({announcementSite:siteUrl().href,announcementEntry:entry.href});
+  }
+  if (settingsVersion !== schoolSettingsVersion) return;
   inspected=null;
   if (await hasPermission(siteUrl())) {
-    await openBackgroundTabAndInspect(entry);
+    await openBackgroundTabAndInspect(entry, settingsVersion);
   } else {
+    if (settingsVersion !== schoolSettingsVersion) return;
     const tab=await chrome.tabs.create({url:entry.href,active:false});
+    if (settingsVersion !== schoolSettingsVersion) return;
     $('tab').replaceChildren(new Option('背景公告分頁',tab.id));
     report('已在背景開啟公告分頁（未切換畫面）。請按「讀取標籤／群組（不開分頁）」授權並讀取。');
   }
@@ -1502,21 +1568,30 @@ function updateSchoolSettings(data) {
 
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area !== 'local' || !(changes.announcementSite || changes.announcementEntry)) return;
-  const previousSite = savedAnnouncementSite;
-  const previousEntry = savedAnnouncementEntry;
   const data = {};
-  if (changes.announcementSite) data.announcementSite = changes.announcementSite.newValue;
-  if (changes.announcementEntry) data.announcementEntry = changes.announcementEntry.newValue;
-  updateSchoolSettings(data);
-  renderPresets();
-  if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
-  inspected = null;
-  if (!connectInFlight && savedAnnouncementSite && savedAnnouncementEntry) {
-    connectAndInspect({ autoOpen: false, requestPermission: false }).catch(() => {});
+  for (const key of ['announcementSite', 'announcementEntry']) {
+    if (!changes[key]) continue;
+    schoolChangedKeys.add(key);
+    data[key] = changes[key].newValue;
   }
+  applySchoolSettings(data);
 });
 
+function applySchoolSettings(data) {
+  const previousSite = savedAnnouncementSite;
+  const previousEntry = savedAnnouncementEntry;
+  updateSchoolSettings(data);
+  if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
+  schoolSettingsVersion++;
+  inspected = null;
+  lastPublished = null;
+  renderPresets();
+  if (connectInFlight) pendingSchoolReconnect = true;
+  else reconnectSchool();
+}
+
 chrome.storage.local.get(['announcementSite','announcementEntry','announcementDraft','announcementRemember','announcementLastChoices','announcementPresets']).then(async data=>{
+  for (const key of schoolChangedKeys) delete data[key];
   updateSchoolSettings(data);
   if(typeof data.announcementRemember === 'boolean') rememberChoices = data.announcementRemember;
   if($('remember-choices')) $('remember-choices').checked = rememberChoices;
@@ -1524,7 +1599,7 @@ chrome.storage.local.get(['announcementSite','announcementEntry','announcementDr
   if(data.announcementPresets && typeof data.announcementPresets === 'object') savedPresets = data.announcementPresets;
   renderPresets();
   if(data.announcementDraft && !parentDraftReceived && window.parent === window) applyDraft(data.announcementDraft);
-  if(data.announcementSite && data.announcementEntry) {
+  if(savedAnnouncementSite && savedAnnouncementEntry && !connectInFlight && !inspected) {
     try {
       await connectAndInspect({autoOpen:true, requestPermission:false});
     } catch (error) {

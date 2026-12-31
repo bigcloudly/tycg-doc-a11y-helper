@@ -23,7 +23,29 @@ test('normalize school URLs and accept only same-origin creation pages', () => {
   }
 });
 
-async function options(granted) {
+const invalidEntries = [
+  tadnews + '?nsn=&nsn=123', entry + '&content_id=&content_id=123',
+  entry + '&op=school_content_create&op=edit', entry + '&type=news&type=other',
+  tadnews + '?NSN=1', entry + '&OP=edit', entry + '&TYPE=news',
+  entry + '&nsn=', tadnews + '?CONTENT_ID='
+];
+test('reject duplicate and case-variant query keys in both validators', () => {
+  const h = harness({}, false);
+  for (const raw of invalidEntries) {
+    assert.throws(() => helper.parseAnnouncementEntryUrl(site, raw), /既有公告/);
+    h.elements.get('site').value = site;
+    h.elements.get('entry').value = raw;
+    assert.throws(() => vm.runInContext('announcementEntry()', h.context), /既有公告/);
+  }
+});
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function options(granted, initial) {
   const fields = new Map();
   const calls = [];
   const listeners = [];
@@ -39,7 +61,7 @@ async function options(granted) {
     storage: {
       sync: { get: async defaults => defaults },
       local: {
-        get: async () => ({ announcementSite: site, announcementEntry: entry }),
+        get: async () => initial ?? { announcementSite: site, announcementEntry: entry },
         set: async data => calls.push(['set', { ...data }])
       },
       onChanged: { addListener: fn => listeners.push(fn) }
@@ -60,14 +82,16 @@ async function options(granted) {
   await Promise.resolve();
   const input = get('school-site-url');
   const news = get('school-entry-url');
-  assert.equal(input.value, site);
-  assert.equal(news.value, entry);
+  if (!initial) {
+    assert.equal(input.value, site);
+    assert.equal(news.value, entry);
+  }
   return { input, news, calls, listeners, status: get('school-site-status'),
     login: get('school-site-login').click,
     submit: () => get('school-site-form').submit({ preventDefault() {} }) };
 }
 
-test('login validates and stores the normalized address before opening a tab', async () => {
+test('login opens the normalized address without saving', async () => {
   const h = await options(true);
   h.input.value = 'http://school.example.org';
   await h.login();
@@ -75,7 +99,7 @@ test('login validates and stores the normalized address before opening a tab', a
   assert.match(h.status.textContent, /HTTPS/);
   h.input.value = 'school.example.org#login';
   await h.login();
-  assert.deepEqual(h.calls, [['set', { announcementSite: site }], ['tab', site]]);
+  assert.deepEqual(h.calls, [['tab', site]]);
   h.input.value = 'draft';
   h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
   assert.equal(h.news.value, tadnews);
@@ -96,14 +120,43 @@ for (const granted of [true, false]) {
   });
 }
 
-test('announcement without URL inputs loads, reconnects and opens options', async () => {
-  const fixture = source('announcement-background.test.cjs').split('\ntest(')[0]
+test('late initial read preserves edited and synced fields', async () => {
+  const read = deferred();
+  const h = await options(true, read.promise);
+  h.input.value = 'draft';
+  h.input.input();
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await new Promise(setImmediate);
+  assert.equal(h.input.value, 'draft');
+  assert.equal(h.news.value, tadnews);
+});
+
+test('permission wait aborts save after external change', async () => {
+  const permission = deferred();
+  const h = await options(permission.promise);
+  const saving = h.submit();
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
+  permission.resolve(true);
+  await saving;
+  assert.deepEqual(h.calls, [['request', site + '*']]);
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
+});
+
+function harness(options, realPage = true) {
+  let fixture = source('announcement-background.test.cjs').split('\ntest(')[0];
+  if (realPage) fixture = fixture
+    .replace('async get() { return { ...stored }; }', 'async get() { return options.initial ?? { ...stored }; }')
     .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button']")
     .replace("['title.js', 'announcement.js']", "['title.js', 'school-site-helper.js', 'announcement.js']")
     .replace('const context = vm.createContext', 'chrome.storage.onChanged = { addListener: fn => chrome.changed = fn }; const context = vm.createContext');
-  const harness = vm.runInNewContext(fixture + '\ncreateHarness', {
+  const createHarness = vm.runInNewContext(fixture + '\ncreateHarness', {
     require, __dirname, URL, URLSearchParams, FormData, Blob, atob, setTimeout, clearTimeout, setInterval, clearInterval, console
   });
+  return createHarness(options);
+}
+
+test('announcement without URL inputs loads, reconnects and opens options', async () => {
   const html = source('../src/announcement.html');
   assert.doesNotMatch(html, /id="(?:site|entry)"/);
   const h = harness({ permissionGranted: true, storage: { announcementSite: site, announcementEntry: entry } });
@@ -113,7 +166,7 @@ test('announcement without URL inputs loads, reconnects and opens options', asyn
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(summary.textContent, '目前設定：' + site);
   let message;
-  context.chrome.runtime.sendMessage = data => { message = data; };
+  context.chrome.runtime.sendMessage = async data => { message = data; return { ok: true }; };
   await h.elements.get('open-school-settings').click();
   assert.equal(message.type, 'OPEN_PANEL_OPTIONS');
   assert.equal(vm.runInContext('announcementEntry().href', context), entry);
@@ -123,4 +176,75 @@ test('announcement without URL inputs loads, reconnects and opens options', asyn
   assert.equal(summary.textContent, '目前設定：' + next);
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(h.fetchCalls[1].url, entry.replace(site, next));
+});
+
+test('login and open read current settings without writing', async () => {
+  const h = harness({ storage: { announcementSite: site, announcementEntry: entry } });
+  const writes = [];
+  h.context.chrome.storage.local.set = async data => writes.push(data);
+  await new Promise(setImmediate);
+  const next = 'https://other.example.org/';
+  h.stored.announcementSite = next;
+  await h.elements.get('login').click();
+  h.stored.announcementEntry = tadnews.replace(site, next);
+  await h.elements.get('open').click();
+  assert.deepEqual(Array.from(h.createdTabs, tab => tab.url), [next, h.stored.announcementEntry]);
+  assert.deepEqual(writes, []);
+});
+
+test('late announcement settings read preserves change events', async () => {
+  const read = deferred();
+  const h = harness({ initial: read.promise });
+  h.context.chrome.changed({ announcementEntry: { newValue: tadnews } }, 'local');
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext('announcementEntry().href', h.context), tadnews);
+});
+
+test('stale fetch cannot render and reconnects to the new school', async () => {
+  const old = deferred();
+  const current = deferred();
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    fetchHandler: url => url === entry ? old.promise : current.promise
+  });
+  const connection = () => vm.runInContext('connectInFlight', h.context);
+  const response = url => ({ ok: true, url, text: async () => '<form><input id="content_title"></form>' });
+  await new Promise(setImmediate);
+  const first = connection();
+  const next = 'https://other.example.org/';
+  const nextEntry = entry.replace(site, next);
+  const rendered = [];
+  for (const key of ['tags', 'groups']) {
+    h.elements.get(key).querySelectorAll = () => { rendered.push(key); return []; };
+  }
+  h.context.chrome.changed({
+    announcementSite: { newValue: next }, announcementEntry: { newValue: nextEntry }
+  }, 'local');
+  rendered.length = 0;
+  old.resolve(response(entry));
+  assert.equal(await first, false);
+  assert.deepEqual(rendered, []);
+  assert.equal(vm.runInContext('inspected', h.context), null);
+  await new Promise(setImmediate);
+  assert.equal(h.fetchCalls[1].url, nextEntry);
+  current.resolve(response(nextEntry));
+  await connection();
+  assert.equal(vm.runInContext('inspected.site', h.context), next);
+});
+
+test('options fallback handles missing and negative replies', async () => {
+  const h = harness({});
+  let opened = 0;
+  const runtime = h.context.chrome.runtime;
+  runtime.openOptionsPage = async () => { opened++; };
+  for (const reply of [undefined, { ok: false }]) {
+    runtime.sendMessage = async () => reply;
+    await h.elements.get('open-school-settings').click();
+  }
+  assert.equal(opened, 2);
+  delete runtime.openOptionsPage;
+  await h.elements.get('open-school-settings').click();
+  assert.match(h.elements.get('status').textContent, /無法開啟設定頁/);
 });
