@@ -125,7 +125,7 @@ async function options(granted, initial, write, permissions = {}, readBack, navi
     storage: {
       sync: { get: async defaults => defaults },
       local: {
-        get: async () => calls.some(([action]) => action === "set") && readBack ? readBack() : initial ?? { ...stored },
+        get: async () => calls.some(([action]) => action === "set") && readBack ? readBack(stored) : calls.some(([action]) => action === "set") ? { ...stored } : initial ?? { ...stored },
         set: async data => {
           calls.push(['set', { ...data }]);
           Object.assign(stored, data);
@@ -244,7 +244,9 @@ test('permission wait aborts save after external change', async () => {
 test('matching save echo clears edited state during readback', async () => {
   const read = deferred();
   const started = deferred();
-  const h = await options(true, undefined, undefined, {}, () => {
+  const h = await options(true, undefined, undefined, {}, stored => {
+    if (started.done) return { ...stored };
+    started.done = true;
     started.resolve();
     return read.promise;
   });
@@ -262,7 +264,9 @@ test('matching save echo clears edited state during readback', async () => {
 test('readback uses the final sync value after an intermediate change', async () => {
   const read = deferred();
   const started = deferred();
-  const h = await options(true, undefined, undefined, {}, () => {
+  const h = await options(true, undefined, undefined, {}, stored => {
+    if (started.done) return { ...stored };
+    started.done = true;
     started.resolve();
     return read.promise;
   });
@@ -281,17 +285,35 @@ test('readback uses the final sync value after an intermediate change', async ()
 test('options removes only the legacy origin when switching departments', async () => {
   const origin = new URL(site).origin;
   const initial = { announcementSite: site, announcementEntry: entry,
-    announcementLastChoices: { [origin]: {}, [entry]: {} } };
+    announcementLastChoices: { [origin]: { groups: ["19"] }, [entry]: {} } };
   const h = await options(true, initial);
   h.news.value = entry + '&department_id=20';
   await h.submit();
-  assert.deepEqual(Object.keys(h.calls[2][1].announcementLastChoices), [entry]);
+  const writes = h.calls.filter(([action]) => action === 'set');
+  assert.equal(writes.length, 1);
+  const payload = writes[0][1];
+  assert.equal(payload.announcementEntry, h.news.value);
+  assert.equal(payload.announcementSite, site);
+  assert.deepEqual(Object.keys(payload.announcementLastChoices), [entry]);
+  const page = harness({
+    permissionGranted: true,
+    storage: { ...payload, announcementRemember: true },
+    tabs: [{ id: 1, url: payload.announcementEntry, status: 'complete' }],
+    fetchHandler: async () => { throw new Error('offline'); },
+    executeScript: () => [{ result: { tags: [], groups: [{ value: '19', label: 'Group', checked: false }] } }]
+  });
+  await new Promise(setImmediate);
+  await vm.runInContext('connectInFlight', page.context);
+  assert.equal(vm.runInContext('inspected.entry', page.context), payload.announcementEntry);
+  assert.equal(vm.runInContext("selected('groups').length", page.context), 0);
 });
 
 test('external update during readback wins over stale storage values', async () => {
   const read = deferred();
   const started = deferred();
-  const h = await options(true, undefined, undefined, {}, () => {
+  const h = await options(true, undefined, undefined, {}, stored => {
+    if (started.done) return { ...stored };
+    started.done = true;
     started.resolve();
     return read.promise;
   });
@@ -300,6 +322,28 @@ test('external update during readback wins over stale storage values', async () 
   const saving = h.submit();
   await started.promise;
   h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await saving;
+  assert.equal(h.news.value, tadnews);
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址。');
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: entry } }, 'local'));
+  assert.equal(h.news.value, entry);
+});
+
+test('delayed old event cannot hide a storage conflict', async () => {
+  const read = deferred();
+  const started = deferred();
+  const h = await options(true, undefined, undefined, {}, stored => {
+    if (started.done) return { ...stored, announcementEntry: tadnews };
+    started.done = true;
+    started.resolve();
+    return read.promise;
+  });
+  h.news.value = entry;
+  h.news.input();
+  const saving = h.submit();
+  await started.promise;
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: entry } }, 'local'));
   read.resolve({ announcementSite: site, announcementEntry: entry });
   await saving;
   assert.equal(h.news.value, tadnews);
@@ -350,7 +394,7 @@ function harness(options, realPage = true) {
   if (realPage) fixture = fixture
     .replace('const stored = { ...(options.storage || {}) };', 'const stored = options.sharedStorage ?? { ...(options.storage || {}) };')
     .replace('async get() { return { ...stored }; }', 'async get() { return options.initial ?? { ...stored }; }')
-    .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button']")
+    .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button'], ['school-settings', 'details']")
     .replace("['title.js', 'announcement.js']", "['title.js', 'school-site-helper.js', 'announcement.js']")
     .replace('const context = vm.createContext({', 'const context = vm.createContext({ AbortController,')
     .replace('const context = vm.createContext', 'chrome.permissions.onAdded = { addListener: fn => chrome.permissionAdded = fn }; chrome.storage.onChanged = { addListener: fn => chrome.changed = fn }; const context = vm.createContext');
@@ -751,6 +795,49 @@ test('manual tab selection supersedes a connection waiting for the old tab', asy
   assert.equal(run('inspected.tabId'), 2);
 });
 
+test('expired reconnect preserves successful manual inspection', async () => {
+  const wait = deferred();
+  const started = deferred();
+  const manual = deferred();
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [1, 2].map(id => ({ id, url: entry, status: 'complete' })),
+    fetchHandler: async () => { throw new Error('offline'); },
+    executeScript: () => manual.promise
+  });
+  const run = code => vm.runInContext(code, h.context);
+  h.context.waitForTabComplete = id => {
+    if (id === 1) {
+      started.resolve();
+      return wait.promise;
+    }
+  };
+  await started.promise;
+  const reconnect = deferred();
+  run('connectAndInspect = () => pendingReconnect');
+  h.context.pendingReconnect = reconnect.promise;
+  run('reconnectSchool()');
+  const old = run('connectInFlight');
+  const tab = h.elements.get('tab');
+  tab.value = '2';
+  const change = tab.dispatch('change');
+  await new Promise(setImmediate);
+  const options = tab.children.slice();
+  manual.resolve([{ result: { groups: [], tags: [] } }]);
+  await change;
+  const status = h.elements.get("status").textContent;
+  reconnect.resolve(false);
+  wait.resolve();
+  assert.equal(await old, false);
+  assert.deepEqual(tab.children, options);
+  assert.equal(tab.value, '2');
+  await new Promise(setImmediate);
+  assert.ok(!h.elements.get("school-settings").open);
+  assert.equal(h.elements.get("status").textContent, status);
+  assert.equal(run('inspected.tabId'), 2);
+});
+
 test('department switch skips legacy groups and saves under the new entry', async () => {
   const first = entry + '&department_id=10';
   const next = entry + '&department_id=20';
@@ -881,6 +968,7 @@ test('late initial read cannot restore removed legacy groups', async () => {
 test('locked save preserves draft when another page writes before notification', async () => {
   const current = { announcementSite: site, announcementEntry: entry };
   const navigator = { locks: { request(name, save) {
+    if (name === 'announcementLastChoices') return save();
     assert.equal(name, 'schoolSiteSettings');
     current.announcementEntry = tadnews;
     return save();

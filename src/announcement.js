@@ -1175,17 +1175,19 @@ async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettin
   }
 }
 function reconnectSchool(version = schoolSettingsVersion) {
+  const tabVersion = tabSelectionVersion;
   if (!savedAnnouncementSite || !savedAnnouncementEntry) return;
   connectAndInspect({ autoOpen: false, requestPermission: false })
-    .then(connected => {
-      if (version !== schoolSettingsVersion) return;
-      if (!connected) {
+    .then(async connected => {
+      if (version !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
+      if (!connected && !inspected && !(await hasPermission(siteUrl()).catch(() => true)) &&
+          version === schoolSettingsVersion && tabVersion === tabSelectionVersion && !inspected) {
         if ($('school-settings')) $('school-settings').open = true;
         report('學校網站設定已更新，尚未授權網站權限，請按「讀取標籤／群組（不開分頁）」授權並讀取。');
       }
     })
     .catch(error => {
-      if (version !== schoolSettingsVersion) return;
+      if (version !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
       if ($('school-settings')) $('school-settings').open = true;
       report(`背景自動連線未完成：${error.message}`);
     });

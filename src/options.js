@@ -22,7 +22,6 @@ const schoolForm = document.getElementById('school-site-form');
 schoolForm.noValidate = true;
 const schoolEdited = new Set();
 const schoolEditVersion = { announcementSite: 0, announcementEntry: 0 };
-const schoolSyncedValue = { announcementSite: undefined, announcementEntry: undefined };
 const pendingSelfEcho = { announcementSite: null, announcementEntry: null };
 const schoolSyncVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
@@ -54,7 +53,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
     schoolBaseline[key] = nextVal;
     const isSelfEcho = pendingSelfEcho[key] !== null && nextVal === pendingSelfEcho[key];
     pendingSelfEcho[key] = null;
-    schoolSyncedValue[key] = nextVal;
     schoolSynced.add(key);
     if (schoolEdited.has(key)) {
       if (isSelfEcho) continue;
@@ -92,8 +90,8 @@ schoolForm.addEventListener('submit', async event => {
     const expectedBaseline = { ...schoolBaseline };
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
-    const runSchoolSave = async () => {
-      const current = await chrome.storage.local.get(['announcementSite', 'announcementEntry']);
+    const save = async () => {
+      const current = await chrome.storage.local.get(['announcementSite', 'announcementEntry', 'announcementLastChoices']);
       if (submitVersion !== schoolStateVersion) return;
       const baselineMoved = Object.keys(schoolFields).some(key =>
         expectedBaseline[key] !== null && (current[key] ?? '') !== expectedBaseline[key]);
@@ -106,31 +104,27 @@ schoolForm.addEventListener('submit', async event => {
         return;
       }
       for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
-      await chrome.storage.local.set(normalized);
-      if (current.announcementEntry && current.announcementEntry !== entry.href) {
-        const clean = async () => {
-          const { announcementLastChoices } = await chrome.storage.local.get({ announcementLastChoices: {} });
-          if (!announcementLastChoices || !Object.hasOwn(announcementLastChoices, site.origin)) return;
-          const next = { ...announcementLastChoices };
-          delete next[site.origin];
-          await chrome.storage.local.set({ announcementLastChoices: next });
-        };
-        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-          await navigator.locks.request('announcementLastChoices', clean);
-        } else {
-          await clean();
-        }
+      const payload = { ...normalized };
+      const choices = current.announcementLastChoices;
+      if (current.announcementEntry && current.announcementEntry !== entry.href &&
+          choices && typeof choices === 'object' && Object.hasOwn(choices, site.origin)) {
+        const nextChoices = { ...choices };
+        delete nextChoices[site.origin];
+        payload.announcementLastChoices = nextChoices;
       }
-      const readSyncVersions = { ...schoolSyncVersion };
-      const latest = await chrome.storage.local.get(Object.keys(schoolFields));
-      const resolvedValue = key => (schoolSyncVersion[key] !== readSyncVersions[key]
-        ? schoolSyncedValue[key]
-        : (latest[key] ?? ''));
-      const conflicted = Object.keys(schoolFields).some(key => resolvedValue(key) !== normalized[key]);
+      await chrome.storage.local.set(payload);
+      let latest;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const beforeSync = { ...schoolSyncVersion };
+        latest = await chrome.storage.local.get(Object.keys(schoolFields));
+        if (Object.keys(schoolFields).every(key => schoolSyncVersion[key] === beforeSync[key])) break;
+      }
+      const finalValue = key => latest[key] ?? '';
+      const conflicted = Object.keys(schoolFields).some(key => finalValue(key) !== normalized[key]);
       for (const [key, field] of Object.entries(schoolFields)) {
-        schoolBaseline[key] = resolvedValue(key);
+        schoolBaseline[key] = finalValue(key);
         if (schoolEditVersion[key] === savedVersions[key]) {
-          field.value = resolvedValue(key);
+          field.value = finalValue(key);
           schoolEdited.delete(key);
         }
       }
@@ -148,9 +142,10 @@ schoolForm.addEventListener('submit', async event => {
         : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
     };
     if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-      await navigator.locks.request('schoolSiteSettings', runSchoolSave);
+      await navigator.locks.request('schoolSiteSettings', () =>
+        navigator.locks.request('announcementLastChoices', save));
     } else {
-      await runSchoolSave();
+      await save();
     }
   } catch (error) {
     schoolStatus.textContent = error.message;
