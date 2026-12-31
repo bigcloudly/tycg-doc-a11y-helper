@@ -89,9 +89,8 @@ schoolForm.addEventListener('submit', async event => {
       schoolSyncedValue[key] !== normalized[key];
     const conflicted = Object.keys(schoolFields).some(key => externalSync(key) || (latest[key] ?? '') !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
-      if (schoolEditVersion[key] === savedVersions[key] &&
-          !externalSync(key)) {
-        field.value = latest[key] ?? '';
+      if (schoolEditVersion[key] === savedVersions[key]) {
+        field.value = externalSync(key) ? schoolSyncedValue[key] : (latest[key] ?? '');
         schoolEdited.delete(key);
       }
     }

@@ -8,6 +8,15 @@ async function announcementAdapter(action, payload = {}) {
   if (form.querySelector('[name="nsn"]')?.value && form.querySelector('[name="nsn"]').value !== '0') throw new Error('目前是編輯既有公告，請開啟新增公告。');
   const contentId = form.querySelector('[name="content_id"]')?.value;
   const pageUrl = new URL(location.href);
+  if (payload.expectedEntry && pageUrl.protocol !== 'file:') {
+    const expected = new URL(payload.expectedEntry);
+    if (pageUrl.origin !== expected.origin || pageUrl.pathname !== expected.pathname ||
+        pageUrl.searchParams.get('op') !== expected.searchParams.get('op') ||
+        pageUrl.searchParams.get('page_id') !== expected.searchParams.get('page_id') ||
+        pageUrl.searchParams.get('department_id') !== expected.searchParams.get('department_id')) {
+      throw new Error('分頁網址與目前設定的新增公告入口不符，請重新讀取。');
+    }
+  }
   const schoolCreate = /\/modules\/school\/index\.php$/.test(pageUrl.pathname) && pageUrl.searchParams.get('op') === 'school_content_create' && pageUrl.searchParams.get('type') === 'news' && !pageUrl.searchParams.get('content_id');
   // School can allocate an upload/content identifier before a new item is saved.
   if (title.id === 'content_title' && !schoolCreate && pageUrl.protocol !== 'file:') throw new Error('目前不是學校模組的新增公告頁，請重新開啟公告。');

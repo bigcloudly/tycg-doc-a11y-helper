@@ -217,6 +217,8 @@ test('external update during readback wins over stale storage values', async () 
     started.resolve();
     return read.promise;
   });
+  h.news.value = entry;
+  h.news.input();
   const saving = h.submit();
   await started.promise;
   h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
@@ -224,6 +226,8 @@ test('external update during readback wins over stale storage values', async () 
   await saving;
   assert.equal(h.news.value, tadnews);
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址。');
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: entry } }, 'local'));
+  assert.equal(h.news.value, entry);
 });
 
 test('external update during pending set wins after submit', async () => {
@@ -275,6 +279,40 @@ function harness(options, realPage = true) {
     require, __dirname, AbortController, URL, URLSearchParams, FormData, Blob, atob, setTimeout, clearTimeout, setInterval, clearInterval, console
   });
   return createHarness(options);
+}
+
+for (const change of ['school settings', 'selected tab']) {
+  test('inspect discards stale work after changing ' + change, async () => {
+    const { context } = harness({
+      permissionGranted: true,
+      storage: { announcementSite: site, announcementEntry: entry },
+      tabs: [{ id: 1, url: entry, status: 'complete' }],
+      fetchHandler: async () => { throw new Error('offline'); }
+    });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const read = deferred();
+    const script = deferred();
+    const { chrome } = context;
+    chrome.tabs.get = () => read.promise;
+    let calls = 0;
+    chrome.scripting.executeScript = async () => {
+      calls++;
+      return script.promise;
+    };
+    const pending = vm.runInContext("$('tab').value = '1'; inspect()", context);
+    if (change === 'school settings') {
+      vm.runInContext('schoolSettingsVersion++', context);
+    }
+    read.resolve({ id: 1, url: entry, status: 'complete' });
+    await new Promise(setImmediate);
+    if (change === 'selected tab') {
+      vm.runInContext("$('tab').value = '2'", context);
+    }
+    script.resolve([{ result: { tags: [], groups: [] } }]);
+    assert.equal(await pending, false);
+    assert.equal(vm.runInContext('inspected', context), null);
+    assert.equal(calls, change === 'school settings' ? 0 : 1);
+  });
 }
 
 test('same-origin entry switch never inspects the old tab after fetch failure', async () => {

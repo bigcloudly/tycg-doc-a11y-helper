@@ -223,7 +223,7 @@ async function waitForTabComplete(tabId, timeoutMs = 20000) {
   });
 }
 async function run(action, payload, options = {}) {
-  const { tabId = Number($('tab').value), expectedSite, expectedEntry } = options;
+  const { tabId = Number($('tab').value), expectedSite, expectedEntry, isCurrent } = options;
   if (!tabId) throw new Error('請選擇公告分頁。');
   let tab;
   try {
@@ -231,11 +231,12 @@ async function run(action, payload, options = {}) {
   } catch {
     throw new Error('公告分頁已關閉，請重新按「背景連線並讀取標籤／群組」。');
   }
+  if (isCurrent && !isCurrent()) return false;
   const site = expectedSite || siteUrl();
   const entry = expectedEntry || announcementEntry();
   if (new URL(tab.url).origin !== site.origin) throw new Error('分頁已離開指定學校，請重新讀取。');
   if (!isMatchingAnnouncementTab(tab, entry)) throw new Error('分頁網址與目前設定的新增公告入口不符，請重新讀取。');
-  const result = await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:announcementAdapter,args:[action,payload || {}]});
+  const result = await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:announcementAdapter,args:[action, { ...(payload || {}), expectedEntry: entry.href }]});
   return result[0].result;
 }
 function renderChoices(kind,items) {
@@ -1043,13 +1044,17 @@ async function publishDirectly(entry, payload, attachments = [], unchanged = () 
 async function inspect(settingsVersion = schoolSettingsVersion) {
   if (settingsVersion !== schoolSettingsVersion) return false;
   inspected=null;
-  const data=await run('inspect');
-  if (settingsVersion !== schoolSettingsVersion) return false;
+  const tabId = Number($('tab').value);
+  const expectedSite = siteUrl();
+  const expectedEntry = announcementEntry();
+  const isCurrent = () => settingsVersion === schoolSettingsVersion && Number($('tab').value) === tabId;
+  const data = await run('inspect', {}, { tabId, expectedSite, expectedEntry, isCurrent });
+  if (!data || !isCurrent()) return false;
   renderChoices('tags',data.tags); renderChoices('groups',data.groups);
   const appliedLast = applyRememberedChoiceIfEnabled();
   renderPresets();
   if ($('school-settings')) $('school-settings').open = false;
-  inspected = { mode: 'tab', tabId: Number($('tab').value), site: siteUrl().href, entry: announcementEntry().href };
+  inspected = { mode: 'tab', tabId, site: expectedSite.href, entry: expectedEntry.href };
   updateSummary();
   report(`已於背景讀取新增公告表單：${data.tags.length} 個標籤、${data.groups.length} 個群組${appliedLast ? '，並已套用上次勾選' : ''}（無需切換分頁）。`);
   return data;
@@ -1188,7 +1193,7 @@ async function fillWithRetry(tabId, payload, options = {}) {
   for (let attempt = 0; attempt < 14; attempt++) {
     try {
       if (isCurrent && !isCurrent()) return false;
-      return await run('fill', payload, { tabId, expectedSite, expectedEntry });
+      return await run('fill', payload, { tabId, expectedSite, expectedEntry, isCurrent });
     } catch (error) {
       if (!/編輯器尚未就緒/.test(error.message) || attempt === 13) throw error;
       if (attempt >= 7 && !activated && chrome.tabs?.update) {
