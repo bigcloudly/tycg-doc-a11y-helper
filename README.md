@@ -55,6 +55,8 @@
 
 Windows 可雙擊 `scripts/pack-extension.cmd`，也可在專案根目錄執行 `python scripts/pack_extension.py`。套件預設輸出至 `release/`。
 
+Windows 可雙擊 `scripts/pack-converter.cmd` 或執行 `python scripts/pack_converter.py`，將「青溪版本機轉檔助手」目錄中唯一的 ZIP 與本專案助手整合，輸出至 `release/` 並產生 SHA-256 校驗檔。可用 `--source-zip` 指定來源，或用 `--dry-run` 檢查內容。
+
 ### 載入開發版擴充功能
 1. 複製本倉庫：
    ```bash
@@ -69,7 +71,7 @@ Windows 可雙擊 `scripts/pack-extension.cmd`，也可在專案根目錄執行 
 node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs tests/archive.test.cjs tests/attachments.test.cjs tests/monica.test.cjs tests/gmail.test.cjs tests/archive-pager.test.cjs tests/version-check.test.cjs tests/cws-publish.test.cjs
 
 # 執行 Python 附檔標題與 PDF 合併測試
-python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/release_script_test.py -v
+python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/pack_converter_test.py tests/release_script_test.py -v
 ```
 
 ### 自動發佈與 Chrome 商店送審

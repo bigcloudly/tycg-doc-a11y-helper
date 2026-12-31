@@ -1,5 +1,5 @@
-目前階段：Step 3 → Step 4｜已完成 Codex 審查 4 項安全與併發修補及 37 項 Gmail 測試，進入最終唯讀複審
-剛完成項目：修補 src/gmail.js（/ocr-file 契約驗證、Tesseract worker 序列化、暫時失敗不鎖死快取與寄送前不一致清快取）、修正 src/gmail-helper.js 註解亂碼、補齊 tests/gmail.test.cjs（37 項全數通過）
-關鍵檔案與目標函式：src/gmail.js（recognizeImage, refreshAttachmentNames）；src/gmail-helper.js；tests/gmail.test.cjs
-待辦事項／已知限制：待 Codex 全新唯讀 Session 複審最新提交取得 LGTM 後執行全量回歸與重新打包 .zip
-建議下一棒代理與分支名稱：Codex（最終唯讀複審，low.config.toml）｜分支：feat/gmail-image-attachment-title
+目前階段：Step 7｜已完成本機轉檔與 OCR 助手重打包腳本安全修補、全量回歸與實機產出客製化安裝包驗證
+剛完成項目：修補 scripts/pack_converter.py（Windows 路徑安全／大小寫碰撞、.sha256 覆寫保護、硬連結拒絕與 512 MiB/4 GiB 串流上限）與 scripts/pack-converter.cmd（chcp.com 絕對路徑），補齊 tests/pack_converter_test.py 5 項測試通過
+關鍵檔案與目標函式：.gitignore；scripts/pack_converter.py；scripts/pack-converter.cmd；tests/pack_converter_test.py；.github/workflows/test.yml；README.md
+待辦事項／已知限制：待使用者確認後將 feat/converter-helper-packager 合併回 main（並視需要推送遠端）
+建議下一棒代理與分支名稱：Antigravity（待使用者確認合併）｜分支：feat/converter-helper-packager

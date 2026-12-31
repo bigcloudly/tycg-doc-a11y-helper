@@ -37,4 +37,4 @@ jobs:
       - name: Python attachment title and PDF merge tests
         run: |
           pip install pypdf
-          python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/release_script_test.py -v
+          python -m unittest tests/attachment_title_test.py tests/merge_pdfs_test.py tests/pack_extension_test.py tests/pack_converter_test.py tests/release_script_test.py -v
