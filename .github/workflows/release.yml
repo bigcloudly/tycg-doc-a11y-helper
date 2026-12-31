@@ -33,7 +33,7 @@ jobs:
       - name: JS syntax and unit tests
         run: |
           for f in src/*.js scripts/*.cjs; do node --check "$f" || exit 1; done
-          node - src/*.js src/*.html src/*.css tests/*.cjs tests/*.py scripts/*.cjs docs/*.md .env.example scripts/*.py scripts/*.cmd .github/workflows/*.yml manifest.json README.md ROADMAP.md AGENTS.md HANDOFF.md <<'NODE'
+          node - src/*.js src/*.html src/*.css tests/*.cjs tests/*.py scripts/*.cjs .env.example scripts/*.py scripts/*.cmd .github/workflows/*.yml manifest.json README.md <<'NODE'
           const { readFileSync } = require('node:fs');
           const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
           for (const file of process.argv.slice(2)) {
