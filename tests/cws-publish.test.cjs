@@ -66,7 +66,10 @@ const pending = { ...identity, uploadState: 'IN_PROGRESS' };
 const done = { ...identity, uploadState: 'SUCCEEDED' };
 
 function submit(t, replies) {
-  const fetchImpl = t.mock.fn(async () => Response.json(replies.shift()));
+  const fetchImpl = t.mock.fn(async () => {
+    const reply = replies.shift();
+    return reply instanceof Response ? reply : Response.json(reply);
+  });
   const zipPath = fixture(t);
   const result = publishZipToChromeWebStore({
     zipPath, env: { ...env, CWS_RELEASE_DIR: path.dirname(zipPath) }, fetchImpl,
@@ -127,3 +130,23 @@ for (const state of ['STAGED', 'PUBLISHED', 'PUBLISHED_TO_TESTERS']) {
     assert.equal((await result).publishState, state);
   });
 }
+
+test('publish reports safe HTTP diagnostics', async t => {
+  const error = { code: 400, status: 'FAILED_PRECONDITION', message: 'Item is already pending review' };
+  const { result } = submit(t, [oauth, done, Response.json({ error }, { status: 400 })]);
+  await assert.rejects(result, { message: 'Publish failed: HTTP 400: FAILED_PRECONDITION: Item is already pending review' });
+});
+
+test('publish redacts credentials and identifiers on HTTP success', async t => {
+  const values = [env.CWS_CLIENT_ID, env.CWS_CLIENT_SECRET, env.CWS_REFRESH_TOKEN,
+    oauth.access_token, env.CWS_PUBLISHER_ID, env.CWS_EXTENSION_ID, 'Bearer xxx', 'ya29.foo', '1//bar'];
+  const { result } = submit(t, [oauth, done, { error: { message: values.join('\n\0') } }]);
+  await assert.rejects(result, { message: 'Publish failed: ' + values.map(() => '[REDACTED]').join(' ') });
+});
+
+test('OAuth reports only allowed codes', async t => {
+  for (const error of ['invalid_grant', 'private-secret']) {
+    const { result } = submit(t, [Response.json({ error }, { status: 400 })]);
+    await assert.rejects(result, { message: 'OAuth failed: HTTP 400' + (error === 'invalid_grant' ? ': invalid_grant' : '') });
+  }
+});

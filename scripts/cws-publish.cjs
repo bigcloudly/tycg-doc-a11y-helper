@@ -61,18 +61,46 @@ function validateZipPath(zipPath, options) {
   readValidatedZip(zipPath, options);
 }
 
-async function request(fetchImpl, url, options, label) {
+function formatApiError(label, response, data, secrets) {
+  const parts = [label + ' failed'];
+  if (!response.ok && Number.isInteger(response.status)) parts.push('HTTP ' + response.status);
+  const error = data?.error;
+  if (label === 'OAuth') {
+    if (['invalid_grant', 'invalid_client', 'invalid_request', 'unauthorized_client',
+      'unsupported_grant_type', 'invalid_scope'].includes(error)) parts.push(error);
+  } else if (error && typeof error === 'object') {
+    if (typeof error.status === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.status))
+      parts.push(error.status);
+    if (typeof error.message === 'string') {
+      const literals = secrets.filter(Boolean).sort((a, b) => b.length - a.length)
+        .map(value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const pattern = new RegExp([String.raw`[Bb][Ee][Aa][Rr][Ee][Rr]\s+\S+|(?:ya29\.|1//)\S+`, ...literals].join('|'), 'g');
+      const message = error.message.replace(pattern, '[REDACTED]')
+        .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').trim();
+      if (message) parts.push(Array.from(message).slice(0, 200).join(''));
+    }
+  }
+  return new Error(parts.join(': '));
+}
+
+async function request(fetchImpl, url, options, label, config, accessToken) {
+  const secrets = [config.clientId, config.clientSecret, config.refreshToken,
+    config.publisherId, config.extensionId, accessToken];
+  let response;
+  let data;
   try {
-    const response = await fetchImpl(url, {
+    response = await fetchImpl(url, {
       redirect: 'error', signal: AbortSignal.timeout(60000), ...options
     });
-    if (!response.ok) throw new Error();
-    const data = await response.json();
-    if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) throw new Error();
-    return data;
-  } catch {
-    throw new Error(label + ' failed');
+    data = await response.json();
+  } catch (error) {
+    if (response && !response.ok) throw formatApiError(label, response, null, secrets);
+    const timeout = ['TimeoutError', 'AbortError'].includes(error?.name);
+    throw new Error(label + ' failed' + (timeout ? ': timeout' : ''));
   }
+  if (!response.ok || !data || typeof data !== 'object' || Array.isArray(data) || data.error)
+    throw formatApiError(label, response, data, secrets);
+  return data;
 }
 
 async function exchangeAccessToken(config, fetchImpl) {
@@ -83,7 +111,7 @@ async function exchangeAccessToken(config, fetchImpl) {
       grant_type: 'refresh_token', client_id: config.clientId,
       client_secret: config.clientSecret, refresh_token: config.refreshToken
     })
-  }, 'OAuth');
+  }, 'OAuth', config);
   if (typeof data.access_token !== 'string' || !data.access_token.trim())
     throw new Error('OAuth access token missing');
   return data.access_token;
@@ -99,7 +127,7 @@ async function uploadPackage(config, accessToken, zipBuffer, fetchImpl, expected
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/zip' },
     body: zipBuffer
-  }, 'Upload');
+  }, 'Upload', config, accessToken);
   if (data.uploadState === 'FAILED' ||
       (data.itemId !== config.extensionId) ||
       (expectedVersion !== undefined && data.crxVersion !== expectedVersion))
@@ -119,7 +147,7 @@ async function waitForUploadReady(config, accessToken, initialUpload, fetchImpl,
     await sleep(intervalMs);
     const data = await request(fetchImpl, endpoint(config, 'fetchStatus'), {
       method: 'GET', headers: { Authorization: 'Bearer ' + accessToken }
-    }, 'Upload');
+    }, 'Upload', config, accessToken);
     if (data.itemId !== config.extensionId) throw new Error('Upload failed');
     const current = data.lastAsyncUploadState;
     if (current === 'SUCCEEDED') return current;
@@ -133,7 +161,7 @@ async function publishItem(config, accessToken, fetchImpl) {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
     body: JSON.stringify({ publishType: config.publishType })
-  }, 'Publish');
+  }, 'Publish', config, accessToken);
   if (!['PENDING_REVIEW', 'STAGED', 'PUBLISHED', 'PUBLISHED_TO_TESTERS'].includes(data.state)) {
     throw new Error('Publish failed');
   }
