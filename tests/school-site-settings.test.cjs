@@ -252,12 +252,46 @@ function harness(options, realPage = true) {
     .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button']")
     .replace("['title.js', 'announcement.js']", "['title.js', 'school-site-helper.js', 'announcement.js']")
     .replace('const context = vm.createContext({', 'const context = vm.createContext({ AbortController,')
-    .replace('const context = vm.createContext', 'chrome.storage.onChanged = { addListener: fn => chrome.changed = fn }; const context = vm.createContext');
+    .replace('const context = vm.createContext', 'chrome.permissions.onAdded = { addListener: fn => chrome.permissionAdded = fn }; chrome.storage.onChanged = { addListener: fn => chrome.changed = fn }; const context = vm.createContext');
   const createHarness = vm.runInNewContext(fixture + '\ncreateHarness', {
     require, __dirname, AbortController, URL, URLSearchParams, FormData, Blob, atob, setTimeout, clearTimeout, setInterval, clearInterval, console
   });
   return createHarness(options);
 }
+
+test('same-origin entry switch never inspects the old tab after fetch failure', async () => {
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [{ id: 1, url: entry, status: 'complete' }],
+    fetchHandler: async () => { throw new Error('offline'); }
+  });
+  const { chrome } = h.context;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  let calls = 0;
+  chrome.scripting.executeScript = async () => { calls++; };
+  chrome.changed({ announcementEntry: { newValue: tadnews } }, 'local');
+  await vm.runInContext('connectInFlight', h.context).catch(() => {});
+  assert.equal(vm.runInContext('inspected', h.context), null);
+  assert.equal(calls, 0);
+});
+
+test('granting permission reconnects to the open announcement tab', async () => {
+  const h = harness({
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [{ id: 1, url: entry, status: 'complete' }],
+    fetchHandler: async () => { throw new Error('offline'); }
+  });
+  const { chrome } = h.context;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(vm.runInContext('inspected', h.context), null);
+  chrome.permissions.contains = async () => true;
+  await chrome.permissionAdded();
+  await vm.runInContext('connectInFlight', h.context);
+  assert.equal(vm.runInContext('inspected.site', h.context), site);
+  assert.equal(vm.runInContext('inspected.entry', h.context), entry);
+  assert.equal(vm.runInContext('inspected.tabId', h.context), 1);
+});
 
 test('announcement without URL inputs loads, reconnects and opens options', async () => {
   const html = source('../src/announcement.html');

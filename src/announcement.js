@@ -232,6 +232,7 @@ async function run(action,payload) {
     throw new Error('公告分頁已關閉，請重新按「背景連線並讀取標籤／群組」。');
   }
   if (new URL(tab.url).origin !== siteUrl().origin) throw new Error('分頁已離開指定學校，請重新讀取。');
+  if (!isMatchingAnnouncementTab(tab, announcementEntry())) throw new Error('分頁網址與目前設定的新增公告入口不符，請重新讀取。');
   const result = await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:announcementAdapter,args:[action,payload || {}]});
   return result[0].result;
 }
@@ -1046,7 +1047,7 @@ async function inspect(settingsVersion = schoolSettingsVersion) {
   const appliedLast = applyRememberedChoiceIfEnabled();
   renderPresets();
   if ($('school-settings')) $('school-settings').open = false;
-  inspected={mode:'tab',tabId:Number($('tab').value),site:siteUrl().href};
+  inspected = { mode: 'tab', tabId: Number($('tab').value), site: siteUrl().href, entry: announcementEntry().href };
   updateSummary();
   report(`已於背景讀取新增公告表單：${data.tags.length} 個標籤、${data.groups.length} 個群組${appliedLast ? '，並已套用上次勾選' : ''}（無需切換分頁）。`);
   return data;
@@ -1167,8 +1168,7 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
       }
     }
     if (!autoOpen) {
-      renderTabOptions(tabs, current);
-      return Boolean(await inspect(settingsVersion));
+      throw new Error('找不到符合目前公告入口的已開啟分頁，請按「讀取標籤／群組（不開分頁）」重新連線。');
     }
     return Boolean(await openBackgroundTabAndInspect(entry, settingsVersion));
   })().catch(error => {
@@ -1473,7 +1473,7 @@ if ($('publish')) handle('publish',async()=>{
   const url = await authorize();
   if (!unchanged()) return;
   const entry = announcementEntry();
-  if (!inspected || inspected.site !== url.href) throw new Error('請先讀取此學校公告的標籤／群組並確認選項。');
+  if (!inspected || inspected.site !== url.href || (inspected.entry && inspected.entry !== entry.href)) throw new Error('請先讀取此學校公告的標籤／群組並確認選項。');
   if (!$('title').value.trim()) throw new Error('請輸入公告標題。');
   const fixedUrls = autoFixBareUrls();
   const data = prepareHtml();
@@ -1546,7 +1546,8 @@ if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () 
 });
 handle('fill',async()=>{
   const url = siteUrl();
-  if(!inspected || inspected.site!==url.href) throw new Error('請先重新讀取此學校公告的標籤／群組。');
+  const entry = announcementEntry();
+  if (!inspected || inspected.site !== url.href || (inspected.entry && inspected.entry !== entry.href)) throw new Error('請先重新讀取此學校公告的標籤／群組。');
   if(!$('title').value.trim()) throw new Error('請輸入公告標題。');
   autoFixBareUrls();
   const data=prepareHtml();
@@ -1554,7 +1555,6 @@ handle('fill',async()=>{
   const payload = {title:$('title').value.trim(),html:data.html,tags:selected('tags'),groups:selected('groups')};
   let tabId = inspected.tabId;
   if (!tabId || tabId !== Number($('tab').value)) {
-    const entry = announcementEntry();
     const tabs = await querySchoolTabs(url.origin);
     const existing = tabs.find(tab => isMatchingAnnouncementTab(tab, entry));
     if (existing) {
@@ -1570,7 +1570,7 @@ handle('fill',async()=>{
       $('tab').value = String(tab.id);
       tabId = tab.id;
     }
-    inspected = {mode:'tab', tabId, site:url.href};
+    inspected = { mode: 'tab', tabId, site: url.href, entry: entry.href };
   }
   await fillWithRetry(tabId, payload);
   await persistLastChoice();
@@ -1595,6 +1595,17 @@ function updateSchoolSettings(data) {
   }
   renderSchoolSiteSummary();
 }
+
+chrome.permissions?.onAdded?.addListener(async () => {
+  const version = schoolSettingsVersion;
+  if (inspected || connectInFlight || !savedAnnouncementSite || !savedAnnouncementEntry) return;
+  let url;
+  try { url = siteUrl(); } catch { return; }
+  if (!await hasPermission(url)) return;
+  if (version !== schoolSettingsVersion || inspected || connectInFlight) return;
+  report('已取得學校網站授權，正在重新連線讀取標籤／群組…');
+  reconnectSchool(version);
+});
 
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area !== 'local' || !(changes.announcementSite || changes.announcementEntry)) return;
