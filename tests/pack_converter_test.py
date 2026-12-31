@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import pack_converter as pack
 
@@ -64,12 +65,39 @@ class ConverterTests(unittest.TestCase):
         link.external_attr = stat.S_IFLNK << 16
         for extra in (None, "../evil.txt", "/evil", "runtime\\evil", link,
                       "runtime/.. /evil.cmd", "runtime/python.exe:ads",
-                      "runtime/PYTHON.EXE", "runtime/PYTHON.EXE/b", "runtime/CON.txt"):
+                      "runtime/PYTHON.EXE", "runtime/PYTHON.EXE/b", "runtime/CON.txt",
+                      "runtime/COM\u00b9.txt"):
             with self.subTest(extra=extra):
                 self.make_source(missing=extra is None, extra=extra)
                 with self.assertRaises(ValueError):
                     pack.build_converter_zip(self.root, self.source)
                 self.assertFalse(self.output.exists())
+
+    def test_source_sha256(self):
+        digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
+        for invalid in ("0" * 64, "g" * 64, digest[:-1]):
+            with self.assertRaises(ValueError):
+                pack.build_converter_zip(self.root, self.source, source_sha256=invalid)
+            self.assertFalse(self.output.exists())
+        pack.build_converter_zip(self.root, self.source, source_sha256=digest.upper())
+        self.assertTrue(self.output.exists())
+
+    def test_checksum_replace_failure(self):
+        pack.build_converter_zip(self.root, self.source)
+        checksum = self.output.with_suffix(".zip.sha256")
+        originals = {path: path.read_bytes() for path in (self.output, checksum)}
+        self.make_source(extra="runtime/new.txt")
+        replace = pack.os.replace
+
+        def fail_checksum(source, target):
+            if target == checksum:
+                raise PermissionError("checksum locked")
+            replace(source, target)
+
+        with patch.object(pack.os, "replace", side_effect=fail_checksum):
+            with self.assertRaises(PermissionError):
+                pack.build_converter_zip(self.root, self.source)
+        self.assertEqual({path: path.read_bytes() for path in self.output.parent.iterdir()}, originals)
 
     def test_safe_output(self):
         for name in ("file.txt", "file.zip"):

@@ -101,7 +101,7 @@ def _entries(archive):
                 or any(part in ("", ".", "..") for part in parts)
                 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                 or any(part.endswith(".") or part[-1:].isspace()
-                       or re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]",
+                       or re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[1-9\u00b9\u00b2\u00b3]",
                                        part.split(".")[0].rstrip().lower())
                        for part in parts)
                 or any(c in '<>:"|?*' or unicodedata.category(c) == "Cc" for c in name)
@@ -175,13 +175,21 @@ def _temporary(stack, directory):
     return file, path
 
 
-def _pack(root_dir, source_zip, output_path, dry_run):
+def _pack(root_dir, source_zip, output_path, dry_run, source_sha256=None):
     root = _checked_path(root_dir)
     version, files = _project(root)
     source = find_source_zip(root, source_zip)
     output, checksum = _outputs(root, source, version, output_path)
     prefix = f"Guangming-Converter-v{version}/"
-    with zipfile.ZipFile(source) as archive, ExitStack() as cleanup:
+    with ExitStack() as cleanup:
+        stream = cleanup.enter_context(source.open("rb"))
+        if source_sha256 is not None:
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", source_sha256):
+                raise ValueError("Invalid source SHA-256")
+            if hashlib.file_digest(stream, "sha256").hexdigest() != source_sha256.lower():
+                raise ValueError("Source SHA-256 mismatch")
+            stream.seek(0)
+        archive = cleanup.enter_context(zipfile.ZipFile(stream))
         entries = _entries(archive)
         size = sum(info.file_size for info in entries.values())
         total = sum(map(len, files.values()))
@@ -211,24 +219,41 @@ def _pack(root_dir, source_zip, output_path, dry_run):
         temporary, hash_path = _temporary(cleanup, output.parent)
         with temporary:
             temporary.write(f"{digest}  {output.name}\n".encode())
-        os.replace(zip_path, output)
-        os.replace(hash_path, checksum)
+        backup = None
+        if output.exists():
+            with ExitStack() as reservation:
+                temporary, backup = _temporary(reservation, output.parent)
+                temporary.close()
+                os.replace(output, backup)
+                reservation.pop_all()
+        try:
+            os.replace(zip_path, output)
+            os.replace(hash_path, checksum)
+        except OSError:
+            if backup is not None:
+                os.replace(backup, output)
+            else:
+                output.unlink(missing_ok=True)
+            raise
+        if backup is not None:
+            backup.unlink()
     return output
 
 
-def build_converter_zip(root_dir, source_zip=None, output_path=None):
-    return _pack(root_dir, source_zip, output_path, False)
+def build_converter_zip(root_dir, source_zip=None, output_path=None, source_sha256: str | None = None):
+    return _pack(root_dir, source_zip, output_path, False, source_sha256)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="打包本機轉檔助手")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--source-zip", type=Path)
+    parser.add_argument("--source-sha256")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
-        output = _pack(args.root, args.source_zip, args.output, args.dry_run)
+        output = _pack(args.root, args.source_zip, args.output, args.dry_run, args.source_sha256)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
         print(f"打包失敗：{error}")
         return 1
