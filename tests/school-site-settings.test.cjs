@@ -44,6 +44,45 @@ test('reject duplicate and case-variant query keys in both validators', () => {
   }
 });
 
+test('reject ambiguous optional keys before and after tab navigation', async () => {
+  const h = harness({}, false);
+  h.elements.get('site').value = site;
+  const form = { querySelector: () => null };
+  const title = { form, value: '' };
+  const document = { querySelector: selector => selector.includes('title') ? title : { form } };
+  const adapter = fs.readFileSync(path.join(__dirname, '../src/announcement-adapter.js'), 'utf8');
+  for (const suffix of ['&department_id=10&department_id=20', '&department.id=20',
+    '&page_id=1&page_id=2', '&page%20id=2']) {
+    const url = entry + suffix;
+    const expected = new URL(entry + (suffix.includes('page') ? '&page_id=1' : '&department_id=10'));
+    h.elements.get('entry').value = url;
+    assert.throws(() => helper.parseAnnouncementEntryUrl(site, url), /重複或異常/);
+    assert.throws(() => vm.runInContext('announcementEntry()', h.context), /重複或異常/);
+    const matches = vm.runInContext('isMatchingAnnouncementTab', h.context);
+    const tabs = { get: async () => ({ url: expected.href }) };
+    assert.ok(matches(await tabs.get(), expected));
+    assert.equal(matches({ url }, expected), false);
+    const fill = vm.runInNewContext(adapter + '\nannouncementAdapter', { document, URL, location: { href: url } });
+    await assert.rejects(fill('fill', { expectedEntry: expected.href, title: 'draft' }), /入口不符/);
+    assert.equal(title.value, '');
+  }
+});
+
+test('delayed save echo preserves the next draft and success message', async () => {
+  const h = await options(true);
+  h.input.value = site;
+  h.news.value = entry;
+  h.news.input();
+  await h.submit();
+  const success = h.status.textContent;
+  assert.match(success, /已儲存/);
+  h.news.value = 'draft';
+  h.news.input();
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: entry } }, 'local'));
+  assert.equal(h.news.value, 'draft');
+  assert.equal(h.status.textContent, success);
+});
+
 test('accept consecutive dots as separate underscores in both validators', () => {
   const raw = entry + '&content..id=1';
   assert.equal(helper.parseAnnouncementEntryUrl(site, raw).entry.href, raw);

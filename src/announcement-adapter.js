@@ -10,10 +10,19 @@ async function announcementAdapter(action, payload = {}) {
   const pageUrl = new URL(location.href);
   if (payload.expectedEntry && pageUrl.protocol !== 'file:') {
     const expected = new URL(payload.expectedEntry);
-    if (pageUrl.origin !== expected.origin || pageUrl.pathname !== expected.pathname ||
-        pageUrl.searchParams.get('op') !== expected.searchParams.get('op') ||
-        pageUrl.searchParams.get('page_id') !== expected.searchParams.get('page_id') ||
-        pageUrl.searchParams.get('department_id') !== expected.searchParams.get('department_id')) {
+    const keys = [...pageUrl.searchParams.keys()];
+    const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
+    const matches = pageUrl.origin === expected.origin && pageUrl.pathname === expected.pathname
+      && !pageUrl.search.includes(';')
+      && !keys.some(key => key.includes('\0') || ['content_id', 'nsn'].includes(phpKey(key)))
+      && ['op', 'type', 'page_id', 'department_id'].every(name => {
+        const expectedValues = expected.searchParams.getAll(name);
+        const actualValues = pageUrl.searchParams.getAll(name);
+        const count = keys.filter(key => phpKey(key) === name).length;
+        return count === expectedValues.length && actualValues.length === count
+          && (count === 0 || (count === 1 && actualValues[0] === expectedValues[0]));
+      });
+    if (!matches) {
       throw new Error('分頁網址與目前設定的新增公告入口不符，請重新讀取。');
     }
   }

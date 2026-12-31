@@ -23,6 +23,7 @@ schoolForm.noValidate = true;
 const schoolEdited = new Set();
 const schoolEditVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSyncedValue = { announcementSite: undefined, announcementEntry: undefined };
+const pendingSelfEcho = { announcementSite: null, announcementEntry: null };
 const schoolSyncVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
 let schoolStateVersion = 0;
@@ -46,13 +47,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const [key, field] of Object.entries(schoolFields)) {
     if (!changes[key]) continue;
     schoolSyncVersion[key]++;
-    schoolSyncedValue[key] = changes[key].newValue ?? '';
+    const nextVal = changes[key].newValue ?? '';
+    const isSelfEcho = pendingSelfEcho[key] !== null && nextVal === pendingSelfEcho[key];
+    pendingSelfEcho[key] = null;
+    schoolSyncedValue[key] = nextVal;
     schoolSynced.add(key);
     if (schoolEdited.has(key)) {
+      if (isSelfEcho) continue;
       schoolStatus.textContent = '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。';
       continue;
     }
-    field.value = changes[key].newValue ?? '';
+    field.value = nextVal;
   }
 });
 
@@ -82,6 +87,7 @@ schoolForm.addEventListener('submit', async event => {
     }
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
+    for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
     await chrome.storage.local.set(normalized);
     const readSyncVersions = { ...schoolSyncVersion };
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));

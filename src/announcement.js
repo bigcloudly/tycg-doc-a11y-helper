@@ -156,6 +156,13 @@ function announcementEntry() {
   if(entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
   const keys = [...entry.searchParams.keys()];
   const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
+  const uniqueOptional = name => {
+    const matches = keys.filter(key => phpKey(key) === name);
+    return matches.length === 0 || (matches.length === 1 && entry.searchParams.getAll(name).length === 1);
+  };
+  if (!uniqueOptional('page_id') || !uniqueOptional('department_id')) {
+    throw new Error('公告網址不可包含重複或異常的 page_id／department_id 參數。');
+  }
   const single = (name, expected) => {
     const values = entry.searchParams.getAll(name);
     return values.length === 1 && values[0] === expected
@@ -173,16 +180,21 @@ function announcementEntry() {
 }
 function isMatchingAnnouncementTab(tab, entry) {
   if (!tab?.url) return false;
-  if (tab.url === entry.href) return true;
   try {
     const url = new URL(tab.url);
-    return url.origin === entry.origin
-      && url.pathname === entry.pathname
-      && url.searchParams.get('op') === entry.searchParams.get('op')
-      && url.searchParams.get('page_id') === entry.searchParams.get('page_id')
-      && url.searchParams.get('department_id') === entry.searchParams.get('department_id')
-      && !url.searchParams.get('content_id')
-      && !url.searchParams.get('nsn');
+    const keys = [...url.searchParams.keys()];
+    const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
+    const matches = url.origin === entry.origin && url.pathname === entry.pathname
+      && !url.search.includes(';')
+      && !keys.some(key => key.includes('\0') || ['content_id', 'nsn'].includes(phpKey(key)))
+      && ['op', 'type', 'page_id', 'department_id'].every(name => {
+        const expectedValues = entry.searchParams.getAll(name);
+        const actualValues = url.searchParams.getAll(name);
+        const count = keys.filter(key => phpKey(key) === name).length;
+        return count === expectedValues.length && actualValues.length === count
+          && (count === 0 || (count === 1 && actualValues[0] === expectedValues[0]));
+      });
+    return matches;
   } catch {
     return false;
   }

@@ -27,6 +27,13 @@ var SchoolSiteHelper = (() => {
     if (entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
     const keys = [...entry.searchParams.keys()];
     const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
+    const uniqueOptional = name => {
+      const matches = keys.filter(key => phpKey(key) === name);
+      return matches.length === 0 || (matches.length === 1 && entry.searchParams.getAll(name).length === 1);
+    };
+    if (!uniqueOptional('page_id') || !uniqueOptional('department_id')) {
+      throw new Error('公告網址不可包含重複或異常的 page_id／department_id 參數。');
+    }
     const single = (name, expected) => {
       const values = entry.searchParams.getAll(name);
       return values.length === 1 && values[0] === expected
