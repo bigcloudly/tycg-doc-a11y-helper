@@ -84,8 +84,17 @@
       });
       refresh();
     });
-    if (icon) icon.after(checkbox);
-    else headerCell.append(checkbox);
+    if (icon) {
+      let anchor = icon;
+      for (let node = icon.parentElement; node && node !== headerCell; node = node.parentElement) {
+        if (['A', 'BUTTON', 'LABEL'].includes(node.tagName?.toUpperCase())) {
+          anchor = node;
+        }
+      }
+      anchor.after(checkbox);
+    } else {
+      headerCell.append(checkbox);
+    }
     return checkbox;
   }
 

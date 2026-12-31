@@ -26,12 +26,14 @@ function shouldOpenOptionsOnInstall(details, currentVersion) {
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
-  const options = { ...DEFAULT_OPTIONS, ...existing };
-  if (details?.reason === "update") {
-    options.askWhereToSave = false;
-  }
-  await chrome.storage.sync.set(options);
+  try {
+    const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+    const options = { ...DEFAULT_OPTIONS, ...existing };
+    if (details?.reason === "update") {
+      options.askWhereToSave = false;
+    }
+    await chrome.storage.sync.set(options);
+  } catch {}
   if (shouldOpenOptionsOnInstall(details, chrome.runtime.getManifest?.()?.version)) {
     try { await chrome.runtime.openOptionsPage?.(); } catch {}
   }

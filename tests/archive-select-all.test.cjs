@@ -21,17 +21,21 @@ function element(textContent = '') {
       siblings.splice(siblings.indexOf(this) + 1, 0, node);
     },
     closest() { return this.parentElement; },
-    querySelectorAll() { return this.children; }
+    querySelectorAll() {
+      return this.children.flatMap(child => [child, ...child.querySelectorAll()]);
+    }
   };
 }
 
-function setup(withIcon, eligible = true) {
+function setup(withIcon, eligible = true, wrapperTag) {
   const header = element();
   const target = element();
   const icon = element();
   if (withIcon) {
     icon.alt = '傳送至下一關';
-    target.append(icon, Object.assign(element(), { id: 'next' }));
+    const wrapper = wrapperTag ? Object.assign(element(), { tagName: wrapperTag }) : icon;
+    if (wrapperTag) wrapper.append(icon);
+    target.append(wrapper, Object.assign(element(), { id: 'next' }));
   }
   header.cells = [element(), target, ...['公文文號', '主旨', '決行日期', '結案方式', '決行長官'].map(element)];
   const rows = [1, 2, 3].map(id => ({ id, arrowId: id, eligible: eligible && id !== 3 }));
@@ -63,6 +67,17 @@ function setup(withIcon, eligible = true) {
   });
   const [start, status] = grid.panel.children;
   return { target, icon, messages, start, status, checks: arrows.map(a => a.parentElement.children[1]) };
+}
+
+for (const tag of ['A', 'BUTTON']) {
+  test(`全選框緊接在 ${tag} 外部`, () => {
+    const { target, icon } = setup(true, true, tag);
+    const [wrapper, all, next] = target.children;
+    assert.equal(wrapper.tagName, tag);
+    assert.deepEqual(wrapper.children, [icon]);
+    assert.equal(all.className, 'qx-archive-check qx-archive-select-all');
+    assert.equal(next.id, 'next');
+  });
 }
 
 for (const withIcon of [true, false]) {
