@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-chcp 65001 >nul
+"%SystemRoot%\System32\chcp.com" 65001 >nul
 for %%I in ("%~dp0..") do set "REPO_ROOT=%%~fI"
 set "PACK_PYTHON=%REPO_ROOT%\.venv\Scripts\python.exe"
 if exist "%PACK_PYTHON%" goto venv

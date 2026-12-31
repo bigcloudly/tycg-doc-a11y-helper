@@ -62,7 +62,9 @@ class ConverterTests(unittest.TestCase):
     def test_invalid_sources(self):
         link = zipfile.ZipInfo("runtime/link")
         link.external_attr = stat.S_IFLNK << 16
-        for extra in (None, "../evil.txt", "/evil", "runtime\\evil", link):
+        for extra in (None, "../evil.txt", "/evil", "runtime\\evil", link,
+                      "runtime/.. /evil.cmd", "runtime/python.exe:ads",
+                      "runtime/PYTHON.EXE", "runtime/PYTHON.EXE/b", "runtime/CON.txt"):
             with self.subTest(extra=extra):
                 self.make_source(missing=extra is None, extra=extra)
                 with self.assertRaises(ValueError):
@@ -76,6 +78,16 @@ class ConverterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pack.build_converter_zip(self.root, self.source, path)
             self.assertEqual(path.read_bytes(), b"original")
+
+    def test_preserve_invalid_checksum(self):
+        pack.build_converter_zip(self.root, self.source)
+        original = self.output.read_bytes()
+        checksum = self.output.with_suffix(".zip.sha256")
+        checksum.write_bytes(b"original")
+        with self.assertRaises(ValueError):
+            pack.build_converter_zip(self.root, self.source)
+        self.assertEqual(checksum.read_bytes(), b"original")
+        self.assertEqual(self.output.read_bytes(), original)
 
     def test_dry_run(self):
         args = ["--root", str(self.root), "--source-zip", str(self.source), "--dry-run"]

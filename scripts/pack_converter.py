@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-import shutil
+import unicodedata
 import stat
 import tempfile
 import zipfile
@@ -18,6 +18,8 @@ else:
 
 
 SOURCE_DIR = "青溪版本機轉檔助手"
+MAX_FILE = 512 * 1024**2
+MAX_TOTAL = 4 * 1024**3
 REQUIRED = {"converter/program/soffice.exe", "runtime/python.exe"}
 PROJECT_FILES = (
     "helper/start-helper.ps1",
@@ -52,6 +54,8 @@ def find_source_zip(root_dir, source_zip=None):
     source = _checked_path(source_zip)
     if not source.is_file():
         raise ValueError(f"找不到來源 ZIP：{source}")
+    if source.stat().st_nlink > 1:
+        raise ValueError("Hard-linked ZIP")
     return source
 
 
@@ -85,6 +89,9 @@ def _project(root):
 
 def _entries(archive):
     entries = {}
+    seen = set()
+    directories = set()
+    regular = set()
     prefix = None
     for info in archive.infolist():
         name = info.orig_filename
@@ -92,10 +99,28 @@ def _entries(archive):
         mode = info.external_attr >> 16
         if ("\\" in name or "\0" in name or PureWindowsPath(name).drive
                 or any(part in ("", ".", "..") for part in parts)
+                or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                or any(part.endswith(".") or part[-1:].isspace()
+                       or re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]",
+                                       part.split(".")[0].rstrip().lower())
+                       for part in parts)
+                or any(c in '<>:"|?*' or unicodedata.category(c) == "Cc" for c in name)
                 or stat.S_ISLNK(mode)):
             raise ValueError(f"Unsafe ZIP entry: {name}")
-        if info.is_dir() or stat.S_ISDIR(mode):
+        directory = info.is_dir() or stat.S_ISDIR(mode)
+        relative = name.removesuffix("/")
+        key = relative.lower()
+        parents = {"/".join(parts[:index]).lower() for index in range(1, len(parts))}
+        if key in seen or parents & regular or (not directory and key in directories):
+            raise ValueError(f"Conflicting ZIP entry: {name}")
+        seen.add(key)
+        directories.update(parents)
+        if directory:
+            directories.add(key)
             continue
+        regular.add(key)
+        if info.file_size > MAX_FILE:
+            raise ValueError("ZIP entry too large")
         if stat.S_IFMT(mode) and not stat.S_ISREG(mode):
             raise ValueError(f"Non-regular ZIP entry: {name}")
         if parts[0] in ("converter", "runtime"):
@@ -130,6 +155,12 @@ def _outputs(root, source, version, output_path):
             raise ValueError(f"Protected source path: {path}")
         if path.exists() and (not path.is_file() or path.stat().st_nlink > 1):
             raise ValueError(f"Unsafe output: {path}")
+    if checksum.exists():
+        filename = output.name.encode()
+        with checksum.open("rb") as stream:
+            content = stream.read(len(filename) + 69)
+        if not re.fullmatch(rb"[0-9a-f]{64}  " + re.escape(filename) + rb"\r?\n?", content):
+            raise ValueError("Refusing to overwrite invalid checksum")
     if output.exists():
         with output.open("rb") as stream:
             if stream.read(4) not in (b"PK\x03\x04", b"PK\x05\x06") or not zipfile.is_zipfile(stream):
@@ -153,6 +184,9 @@ def _pack(root_dir, source_zip, output_path, dry_run):
     with zipfile.ZipFile(source) as archive, ExitStack() as cleanup:
         entries = _entries(archive)
         size = sum(info.file_size for info in entries.values())
+        total = sum(map(len, files.values()))
+        if size + total > MAX_TOTAL:
+            raise ValueError("Package too large")
         count = len(entries) + len(files)
         if dry_run:
             print(f"{output}：{count} 個檔案，來源解壓縮大小 {size} bytes")
@@ -165,7 +199,13 @@ def _pack(root_dir, source_zip, output_path, dry_run):
                 target.writestr(prefix + name, data)
             for name, info in entries.items():
                 with archive.open(info) as reader, target.open(prefix + name, "w", force_zip64=True) as writer:
-                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                    copied = 0
+                    while chunk := reader.read(1024 * 1024):
+                        copied += len(chunk)
+                        total += len(chunk)
+                        if copied > MAX_FILE or total > MAX_TOTAL:
+                            raise ValueError("Package size limit exceeded")
+                        writer.write(chunk)
         with zip_path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         temporary, hash_path = _temporary(cleanup, output.parent)
