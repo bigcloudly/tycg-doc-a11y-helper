@@ -9,12 +9,12 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 14px 14px;
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   border-radius: 14px;
   background: #FFFFFF;
-  box-shadow: 0 10px 30px rgba(74, 28, 20, .16);
+  box-shadow: 0 10px 30px rgba(68, 36, 34, .16);
   font-family: system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-  color: #2B1B17;
+  color: #2E1F1E;
 }
 
 #tycg-accessibility-panel .tycg-a11y-panel-details > summary {
@@ -23,10 +23,10 @@
   justify-content: space-between;
   gap: 8px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #F0D5C8;
+  border-bottom: 1px solid #EBD7D5;
   font-size: 15px;
   font-weight: 800;
-  color: #8C2520;
+  color: #662E2A;
 }
 
 #tycg-accessibility-panel .tycg-a11y-panel-details:not([open]) > summary {
@@ -42,7 +42,7 @@
 #tycg-accessibility-panel label {
   font-size: 12.5px;
   font-weight: 700;
-  color: #6E5249;
+  color: #6B5350;
   margin-bottom: -4px;
 }
 #tycg-accessibility-panel .tycg-a11y-row {
@@ -57,8 +57,8 @@
   gap: 7px;
   padding: 10px;
   border-radius: 10px;
-  background: #FFF8F3;
-  border: 1px solid #F0D5C8;
+  background: #FDF8F7;
+  border: 1px solid #EBD7D5;
 }
 #tycg-accessibility-panel .tycg-a11y-row button {
   display: flex;
@@ -79,20 +79,20 @@
   padding: 8px 6px;
   font-size: 12.5px;
   white-space: nowrap;
-  background: linear-gradient(180deg, #C83E37 0%, #A82E28 100%);
-  box-shadow: 0 2px 6px rgba(200, 62, 55, .26);
+  background: linear-gradient(180deg, #944B45 0%, #763732 100%);
+  box-shadow: 0 2px 6px rgba(132, 66, 60, .24);
 }
 #tycg-accessibility-panel .tycg-a11y-main-actions button:hover:not(:disabled) {
-  background: linear-gradient(180deg, #B2332C 0%, #8E231D 100%);
+  background: linear-gradient(180deg, #7D3B36 0%, #612A26 100%);
 }
 #tycg-accessibility-panel #tycg-a11y-folder,
 #tycg-accessibility-panel #tycg-a11y-apply-path,
 #tycg-accessibility-panel #tycg-proposal-edit,
 #tycg-accessibility-panel #tycg-proposal-add,
 #tycg-accessibility-panel .tycg-a11y-extra-actions button {
-  background: #FFF8F3;
-  color: #8C2520;
-  border: 1px solid #E89F82;
+  background: #FDF8F7;
+  color: #662E2A;
+  border: 1px solid #DC9AA8;
   font-weight: 600;
   min-height: 36px;
   box-shadow: none;
@@ -102,16 +102,16 @@
 #tycg-accessibility-panel #tycg-proposal-edit:hover:not(:disabled),
 #tycg-accessibility-panel #tycg-proposal-add:hover:not(:disabled),
 #tycg-accessibility-panel .tycg-a11y-extra-actions button:hover:not(:disabled) {
-  background: #FADCD0;
-  border-color: #C83E37;
-  color: #8C2520;
+  background: #F2D2D9;
+  border-color: #84423C;
+  color: #662E2A;
 }
 #tycg-accessibility-panel #tycg-proposal-edit {
   padding: 0 12px;
   min-height: 38px;
   white-space: nowrap;
 }
-#tycg-accessibility-panel .tycg-a11y-extra-actions { border-top: 1px solid #F0D5C8; padding-top: 9px; }
+#tycg-accessibility-panel .tycg-a11y-extra-actions { border-top: 1px solid #EBD7D5; padding-top: 9px; }
 #tycg-accessibility-panel #tycg-a11y-leave-pdf { grid-column: 1 / -1; }
 #tycg-accessibility-panel .tycg-a11y-row[hidden],
 #tycg-accessibility-panel .tycg-a11y-row button[hidden] { display: none; }
@@ -121,7 +121,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: #C83E37;
+  color: #84423C;
   font: inherit;
   font-size: 12.5px;
   font-weight: 700;
@@ -131,21 +131,21 @@
 }
 #tycg-accessibility-panel #tycg-a11y-panel-options:hover {
   background: transparent;
-  color: #8C2520;
+  color: #662E2A;
 }
 #tycg-accessibility-status:empty { display: none; }
 #tycg-accessibility-panel summary {
   cursor: pointer;
-  color: #8C2520;
+  color: #662E2A;
   font-size: 13.5px;
   font-weight: 700;
   line-height: 1.5;
   user-select: none;
 }
 #tycg-accessibility-panel #tycg-folder-section {
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   border-radius: 10px;
-  background: #FFF8F3;
+  background: #FDF8F7;
   overflow: hidden;
 }
 #tycg-accessibility-panel #tycg-folder-section > summary {
@@ -156,7 +156,7 @@
   padding: 7px 10px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #8C2520;
+  color: #662E2A;
 }
 #tycg-accessibility-panel #tycg-folder-section > summary::-webkit-details-marker { display: none; }
 #tycg-accessibility-panel #tycg-folder-section > summary::after {
@@ -165,10 +165,10 @@
   flex: 0 0 auto;
   font-size: 11.5px;
   font-weight: 700;
-  color: #8C2520;
+  color: #662E2A;
 }
 #tycg-accessibility-panel #tycg-folder-section[open] > summary {
-  border-bottom: 1px solid #F0D5C8;
+  border-bottom: 1px solid #EBD7D5;
 }
 #tycg-accessibility-panel #tycg-folder-section[open] > summary::after {
   content: "收合 ▴";
@@ -177,8 +177,8 @@
   flex: 0 0 auto;
   padding: 1px 6px;
   border-radius: 5px;
-  background: #FDECE4;
-  color: #8C2520;
+  background: #F9E5E9;
+  color: #662E2A;
   font-size: 11px;
   font-weight: 700;
 }
@@ -188,7 +188,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-  color: #6E5249;
+  color: #6B5350;
 }
 #tycg-accessibility-panel .tycg-folder-body {
   display: grid;
@@ -199,14 +199,14 @@
 #tycg-accessibility-panel #tycg-proposal-manager > summary {
   padding: 6px 10px;
   border-radius: 8px;
-  background: #FFF8F3;
-  border: 1px solid #F0D5C8;
+  background: #FDF8F7;
+  border: 1px solid #EBD7D5;
   font-size: 12.5px;
-  color: #8C2520;
+  color: #662E2A;
 }
 #tycg-accessibility-panel #tycg-proposal-manager > summary:hover {
-  background: #FDECE4;
-  border-color: #E89F82;
+  background: #F9E5E9;
+  border-color: #DC9AA8;
 }
 #tycg-accessibility-panel summary:focus-visible {
   outline: 3px solid #1B6CA8;
@@ -218,15 +218,15 @@
 #tycg-accessibility-panel .tycg-a11y-path-help {
   font-size: 11.5px;
   line-height: 1.45;
-  color: #6E5249;
+  color: #6B5350;
   margin-top: -2px;
 }
 
 #tycg-accessibility-panel .tycg-a11y-version {
   padding: 2px 8px;
   border-radius: 999px;
-  background: #FDECE4;
-  color: #8C2520;
+  background: #F9E5E9;
+  color: #662E2A;
   font-size: 11px;
   font-weight: 600;
   text-align: right;
@@ -238,12 +238,12 @@
   box-sizing: border-box;
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid #A66B55;
+  border: 1px solid #8E635D;
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
-  background: #FFF8F3;
-  color: #2B1B17;
+  background: #FDF8F7;
+  color: #2E1F1E;
 }
 
 #tycg-accessibility-panel input:focus-visible {
@@ -254,25 +254,25 @@
   box-sizing: border-box;
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid #A66B55;
+  border: 1px solid #8E635D;
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
   background: #FFFFFF;
-  color: #2B1B17;
+  color: #2E1F1E;
 }
 #tycg-accessibility-panel select { min-height: 38px; }
 #tycg-accessibility-panel textarea { resize: vertical; }
 #tycg-proposal-manager > * { display: block; margin-top: 8px; }
 #tycg-accessibility-panel select:focus-visible, #tycg-accessibility-panel textarea:focus-visible { outline: 3px solid #1B6CA8; outline-offset: 2px; }
-#tycg-proposal-manager small, #tycg-proposal-hint { font-size: 12px; line-height: 1.5; color: #6E5249; }
+#tycg-proposal-manager small, #tycg-proposal-hint { font-size: 12px; line-height: 1.5; color: #6B5350; }
 
 #tycg-accessibility-panel button {
   width: 100%;
   min-height: 38px;
   border: 0;
   border-radius: 8px;
-  background: #C83E37;
+  background: #84423C;
   color: #FFFFFF;
   font-size: 14px;
   font-weight: 700;
@@ -286,7 +286,7 @@
 }
 
 #tycg-accessibility-panel button:hover:not(:disabled) {
-  background: #A82E28;
+  background: #6B322D;
 }
 
 #tycg-accessibility-panel button:active:not(:disabled) {
@@ -298,9 +298,9 @@
   white-space: pre-line;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #FDECE4;
-  border-left: 3px solid #F25C54;
-  color: #8C2520;
+  background: #F9E5E9;
+  border-left: 3px solid #D88A9A;
+  color: #662E2A;
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -315,15 +315,15 @@
   width: min(880px, 94vw);
   max-height: 90vh;
   padding: 20px;
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   border-radius: 14px;
   background: #FFFFFF;
-  color: #2B1B17;
-  box-shadow: 0 18px 48px rgba(74, 28, 20, .24);
+  color: #2E1F1E;
+  box-shadow: 0 18px 48px rgba(68, 36, 34, .24);
   font: 15px/1.55 system-ui, "Noto Sans TC", sans-serif;
 }
 #tycg-html-dialog::backdrop {
-  background: rgba(74, 28, 20, .48);
+  background: rgba(68, 36, 34, .48);
   backdrop-filter: blur(2px);
 }
 #tycg-html-dialog header, #tycg-html-dialog footer {
@@ -332,30 +332,30 @@
 #tycg-html-dialog header {
   justify-content: space-between;
   padding-bottom: 10px;
-  border-bottom: 1px solid #F0D5C8;
+  border-bottom: 1px solid #EBD7D5;
   margin-bottom: 12px;
 }
-#tycg-html-dialog h2 { font-size: 19px; font-weight: 800; color: #C83E37; margin: 0; }
+#tycg-html-dialog h2 { font-size: 19px; font-weight: 800; color: #84423C; margin: 0; }
 #tycg-html-dialog textarea {
   display: block; box-sizing: border-box; width: 100%; height: 48vh;
   margin: 8px 0 16px; padding: 12px; resize: vertical;
-  background: #FFF8F3; color: #2B1B17; border: 1px solid #A66B55; border-radius: 8px;
+  background: #FDF8F7; color: #2E1F1E; border: 1px solid #8E635D; border-radius: 8px;
   font: 13.5px/1.6 Consolas, monospace; white-space: pre-wrap;
 }
 #tycg-html-dialog button {
   min-height: 38px;
   padding: 6px 16px;
-  border: 1px solid #E89F82;
+  border: 1px solid #DC9AA8;
   border-radius: 8px;
   background: #FFFFFF;
-  color: #C83E37;
+  color: #84423C;
   font: inherit;
   font-weight: 700;
   cursor: pointer;
 }
 #tycg-html-dialog button[data-announcement] {
-  background: #C83E37;
-  border-color: #C83E37;
+  background: #84423C;
+  border-color: #84423C;
   color: #FFFFFF;
 }
 #tycg-html-dialog button:hover { filter: brightness(.95); }
@@ -367,16 +367,16 @@
   height: min(920px, 94vh);
   max-height: 94vh;
   padding: 0;
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   border-radius: 14px;
-  background: #FDF7F3;
-  color: #2B1B17;
-  box-shadow: 0 20px 54px rgba(74, 28, 20, .28);
+  background: #FBF6F5;
+  color: #2E1F1E;
+  box-shadow: 0 20px 54px rgba(68, 36, 34, .28);
   font: 15px/1.5 system-ui, "Noto Sans TC", sans-serif;
   overflow: hidden;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog)::backdrop {
-  background: rgba(74, 28, 20, .5);
+  background: rgba(68, 36, 34, .5);
   backdrop-filter: blur(2px);
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) header {
@@ -387,37 +387,37 @@
   height: 54px;
   padding: 0 18px;
   background: #FFFFFF;
-  border-bottom: 1px solid #F0D5C8;
+  border-bottom: 1px solid #EBD7D5;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) h2 {
   font-size: 18px;
   font-weight: 800;
-  color: #C83E37;
+  color: #84423C;
   margin: 0;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) button {
   min-height: 36px;
   padding: 6px 14px;
-  border: 1px solid #DFB6A3;
+  border: 1px solid #DEC0BE;
   border-radius: 8px;
-  background: #FFF8F3;
-  color: #2B1B17;
+  background: #FDF8F7;
+  color: #2E1F1E;
   font: inherit;
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) button:hover {
-  background: #FDECE4;
-  border-color: #E89F82;
-  color: #8C2520;
+  background: #F9E5E9;
+  border-color: #DC9AA8;
+  color: #662E2A;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) iframe {
   display: block;
   border: 0;
   width: 100%;
   height: calc(100% - 55px);
-  background: #FDF7F3;
+  background: #FBF6F5;
 }
 :is(#tycg-announcement-dialog, #tycg-gmail-dialog) :focus-visible { outline: 3px solid #1B6CA8; outline-offset: 2px; }
 
@@ -426,11 +426,11 @@
   gap: 3px;
   margin-top: 2px;
   padding: 10px 0 2px;
-  border-top: 1px solid #F0D5C8;
+  border-top: 1px solid #EBD7D5;
   text-align: left;
   font-size: 12px;
   line-height: 1.55;
-  color: #6E5249;
+  color: #6B5350;
 }
 #tycg-accessibility-panel .tycg-a11y-school {
   display: flex;
@@ -441,7 +441,7 @@
 }
 #tycg-accessibility-panel .tycg-a11y-credit { display: block; }
 #tycg-accessibility-panel .tycg-a11y-author {
-  color: #C83E37;
+  color: #84423C;
   font-size: 13px;
   font-weight: 700;
 }
@@ -450,39 +450,39 @@
   box-sizing: border-box;
   max-height: 92vh;
   overflow: auto;
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   border-radius: 14px;
   padding: 18px 20px;
   background: #FFFFFF;
-  color: #2B1B17;
-  box-shadow: 0 18px 48px rgba(74, 28, 20, .24);
+  color: #2E1F1E;
+  box-shadow: 0 18px 48px rgba(68, 36, 34, .24);
   font: 14px/1.5 system-ui, "Noto Sans TC", sans-serif;
 }
-#tycg-calendar-dialog::backdrop { background: rgba(74, 28, 20, .48); backdrop-filter: blur(2px); }
+#tycg-calendar-dialog::backdrop { background: rgba(68, 36, 34, .48); backdrop-filter: blur(2px); }
 #tycg-calendar-dialog [hidden] { display: none !important; }
-#tycg-calendar-dialog header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #F0D5C8; margin-bottom: 12px; }
-#tycg-calendar-dialog h2 { font-size: 19px; font-weight: 800; color: #C83E37; margin: 0; }
-#tycg-calendar-dialog p { margin: 8px 0; color: #6E5249; font-size: 13px; }
-#tycg-calendar-dialog p[data-hint] { color: #C83E37; font-weight: 700; }
+#tycg-calendar-dialog header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #EBD7D5; margin-bottom: 12px; }
+#tycg-calendar-dialog h2 { font-size: 19px; font-weight: 800; color: #84423C; margin: 0; }
+#tycg-calendar-dialog p { margin: 8px 0; color: #6B5350; font-size: 13px; }
+#tycg-calendar-dialog p[data-hint] { color: #84423C; font-weight: 700; }
 #tycg-calendar-dialog label { display: grid; gap: 4px; margin: 10px 0; font-weight: 700; }
 #tycg-calendar-dialog label.inline { display: flex; align-items: center; gap: 8px; }
 #tycg-calendar-dialog .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 #tycg-calendar-dialog .row label { margin: 4px 0; min-width: 0; }
 #tycg-calendar-dialog input, #tycg-calendar-dialog textarea {
   box-sizing: border-box; width: 100%; font: inherit; font-weight: 400; min-width: 0; padding: 8px 10px;
-  background: #FFFFFF; color: #2B1B17; border: 1px solid #A66B55; border-radius: 8px;
+  background: #FFFFFF; color: #2E1F1E; border: 1px solid #8E635D; border-radius: 8px;
 }
 #tycg-calendar-dialog textarea { resize: vertical; }
-#tycg-calendar-dialog input[type="radio"], #tycg-calendar-dialog input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: #C83E37; }
-#tycg-calendar-dialog fieldset { margin: 0; padding: 6px 12px; max-height: 32vh; overflow: auto; border: 1px solid #F0D5C8; border-radius: 10px; background: #FFF8F3; }
-#tycg-calendar-dialog legend { padding: 0 6px; font-weight: 700; color: #C83E37; }
+#tycg-calendar-dialog input[type="radio"], #tycg-calendar-dialog input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: #84423C; }
+#tycg-calendar-dialog fieldset { margin: 0; padding: 6px 12px; max-height: 32vh; overflow: auto; border: 1px solid #EBD7D5; border-radius: 10px; background: #FDF8F7; }
+#tycg-calendar-dialog legend { padding: 0 6px; font-weight: 700; color: #84423C; }
 #tycg-calendar-dialog fieldset label { display: flex; align-items: flex-start; gap: 10px; margin: 6px 0; cursor: pointer; }
-#tycg-calendar-dialog fieldset small { display: block; font-size: 12.5px; font-weight: 400; color: #6E5249; }
+#tycg-calendar-dialog fieldset small { display: block; font-size: 12.5px; font-weight: 400; color: #6B5350; }
 #tycg-calendar-dialog footer { display: flex; gap: 10px; }
 #tycg-calendar-dialog button {
-  min-height: 38px; padding: 6px 16px; border: 1px solid #E89F82; border-radius: 8px;
-  background: #FFFFFF; color: #C83E37; font: inherit; font-weight: 700; cursor: pointer;
+  min-height: 38px; padding: 6px 16px; border: 1px solid #DC9AA8; border-radius: 8px;
+  background: #FFFFFF; color: #662E2A; font: inherit; font-weight: 700; cursor: pointer;
 }
-#tycg-calendar-dialog button[type="submit"] { background: #C83E37; border-color: #C83E37; color: #FFFFFF; }
+#tycg-calendar-dialog button[type="submit"] { background: #84423C; border-color: #84423C; color: #FFFFFF; }
 #tycg-calendar-dialog button:hover { filter: brightness(.95); }
 #tycg-calendar-dialog :focus-visible { outline: 3px solid #1B6CA8; outline-offset: 2px; }

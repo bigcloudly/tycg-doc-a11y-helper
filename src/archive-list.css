@@ -1,9 +1,9 @@
 .qx-archive {
   margin: .4rem 0;
   padding: .5rem;
-  color: #2B1B17;
+  color: #2E1F1E;
   background: white;
-  border: 1px solid #F0D5C8;
+  border: 1px solid #EBD7D5;
   font: 14px/1.4 system-ui, sans-serif;
 }
 .qx-archive button {
@@ -11,7 +11,7 @@
   padding: .3rem .65rem;
   border: 0;
   border-radius: 4px;
-  background: #C83E37;
+  background: #84423C;
   color: white;
   cursor: pointer;
   font: inherit;
@@ -22,8 +22,8 @@
 .qx-archive-opinion-match {
   padding: 0 .2em;
   border-radius: 3px;
-  background: #FDECE4;
-  color: #8C2520;
+  background: #F9E5E9;
+  color: #662E2A;
   font-weight: 700;
 }
 .qx-archive-check { margin: 0 0 0 .25rem; vertical-align: middle; }

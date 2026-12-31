@@ -6,16 +6,16 @@
 <link rel="stylesheet" href="options.css">
 <style>
   :root {
-    --bg: #FDF7F3;
+    --bg: #FBF6F5;
     --surface: #FFFFFF;
-    --surface-soft: #FFF8F3;
-    --border: #F0D5C8;
-    --border-strong: #A66B55;
-    --primary: #C83E37;
-    --primary-hover: #A82E28;
-    --primary-soft: #FDECE4;
-    --text: #2B1B17;
-    --muted: #6E5249;
+    --surface-soft: #FDF8F7;
+    --border: #EBD7D5;
+    --border-strong: #8E635D;
+    --primary: #84423C;
+    --primary-hover: #6B322D;
+    --primary-soft: #F9E5E9;
+    --text: #2E1F1E;
+    --muted: #6B5350;
     --warn-bg: #FFF7E6;
     --warn-border: #E5B85C;
     --warn-text: #7A4A00;
@@ -56,7 +56,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 16px 18px;
-    box-shadow: 0 2px 8px rgba(74, 28, 20, .05);
+    box-shadow: 0 2px 8px rgba(68, 36, 34, .05);
     display: grid;
     gap: 12px;
   }
@@ -71,8 +71,8 @@
   }
   .status-banner {
     background: var(--primary-soft);
-    border: 1px solid #F0D5C8;
-    border-left: 4px solid #F25C54;
+    border: 1px solid #EBD7D5;
+    border-left: 4px solid #D88A9A;
     border-radius: 10px;
     padding: 10px 14px;
     display: grid;
@@ -81,7 +81,7 @@
   #connection-status {
     display: block;
     white-space: pre-wrap;
-    color: #8C2520;
+    color: #662E2A;
     font-size: 13.5px;
     font-weight: 600;
     min-height: 0;
@@ -161,7 +161,7 @@
   }
   #source {
     min-height: 110px;
-    background: #FFF8F3;
+    background: #FDF8F7;
     font-family: Consolas, "Courier New", monospace;
     font-size: 13px;
   }
@@ -202,8 +202,8 @@
   }
   button.btn-secondary {
     background: #FFFFFF;
-    color: #8C2520;
-    border-color: #E89F82;
+    color: #662E2A;
+    border-color: #DC9AA8;
   }
   button.btn-secondary:hover:not(:disabled) {
     background: var(--primary-soft);
@@ -213,7 +213,7 @@
     min-height: 48px;
     padding: 10px 22px;
     font-size: 15px;
-    box-shadow: 0 3px 10px rgba(74, 28, 20, .24);
+    box-shadow: 0 3px 10px rgba(68, 36, 34, .24);
     flex: 1 1 220px;
   }
   button.btn-secondary-lg {
@@ -234,9 +234,9 @@
     min-height: 42px;
     padding: 8px 16px;
     border-radius: 8px;
-    border: 1px solid #E89F82;
+    border: 1px solid #DC9AA8;
     background: #FFFFFF;
-    color: #8C2520;
+    color: #662E2A;
     font-size: 14px;
     font-weight: 700;
     text-decoration: none;
@@ -275,7 +275,7 @@
   .preset-chip {
     display: inline-flex;
     align-items: center;
-    border: 1px solid #E89F82;
+    border: 1px solid #DC9AA8;
     border-radius: 999px;
     background: #FFFFFF;
     overflow: hidden;
@@ -286,7 +286,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    color: #8C2520;
+    color: #662E2A;
     font-size: 12.5px;
     font-weight: 600;
   }
@@ -325,7 +325,7 @@
   }
   .preview-box:focus {
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(74, 28, 20, .14);
+    box-shadow: 0 0 0 3px rgba(68, 36, 34, .14);
     outline: none;
   }
   .editor-toolbar {
@@ -425,12 +425,12 @@
   }
   fieldset label:hover {
     border-color: var(--primary);
-    background: #FADCD0;
+    background: #F2D2D9;
   }
   fieldset label:has(input:checked) {
     background: var(--primary-soft);
     border-color: var(--primary);
-    color: #8C2520;
+    color: #662E2A;
     font-weight: 700;
   }
   input[type="checkbox"] {
@@ -451,8 +451,8 @@
     font-weight: 600;
   }
   .publish-card {
-    border-color: #F0D5C8;
-    box-shadow: 0 -4px 16px rgba(74, 28, 20, .14);
+    border-color: #EBD7D5;
+    box-shadow: 0 -4px 16px rgba(68, 36, 34, .14);
     position: sticky;
     bottom: 0;
     z-index: 5;
