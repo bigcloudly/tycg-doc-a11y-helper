@@ -1445,11 +1445,13 @@ if (typeof document.querySelectorAll === 'function') {
   }
 }
 if ($('publish')) handle('publish',async()=>{
+  const publishSchoolVersion = schoolSettingsVersion;
   const publishedDraft = currentDraftMeta;
   const publishedRun = attachmentRun;
   const publishedSource = archiveSourceMode;
   const publishedFolder = resolvedArchiveFolder;
-  const unchanged = snapshotMatches(publishedDraft, publishedRun, publishedSource, publishedFolder);
+  const sameDraft = snapshotMatches(publishedDraft, publishedRun, publishedSource, publishedFolder);
+  const unchanged = () => publishSchoolVersion === schoolSettingsVersion && sameDraft();
   const url = await authorize();
   if (!unchanged()) return;
   const entry = announcementEntry();
@@ -1596,6 +1598,15 @@ function applySchoolSettings(data) {
   schoolSettingsVersion++;
   inspected = null;
   lastPublished = null;
+  if ($('tags')) renderChoices('tags', []);
+  if ($('groups')) renderChoices('groups', []);
+  if ($('audience') && $('groups')) updateAudienceText();
+  if ($('tab')) {
+    $('tab').replaceChildren(new Option('請先讀取分頁', ''));
+    $('tab').value = '';
+  }
+  if ($('post-publish-actions')) $('post-publish-actions').hidden = true;
+  updateSummary();
   renderPresets();
   if (connectInFlight) pendingSchoolReconnect = true;
   else reconnectSchool();

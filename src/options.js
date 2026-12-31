@@ -67,10 +67,27 @@ schoolForm.addEventListener('submit', async event => {
   try {
     const { site, entry } = SchoolSiteHelper.parseAnnouncementEntryUrl(schoolSite.value, schoolEntry.value);
     const submitVersion = schoolStateVersion;
-    const granted = chrome.permissions?.request
-      ? Boolean(await chrome.permissions.request({ origins: [`${site.origin}/*`] }))
+    const originPattern = `${site.origin}/*`;
+    const permissions = chrome.permissions;
+    const hadPermissionPromise = new Promise(resolve => {
+      resolve(permissions?.contains ? permissions.contains({ origins: [originPattern] }) : true);
+    }).then(Boolean, () => true);
+    const granted = permissions?.request
+      ? Boolean(await permissions.request({ origins: [originPattern] }))
       : false;
     if (submitVersion !== schoolStateVersion) {
+      if (granted && permissions?.remove && !(await hadPermissionPromise)) {
+        const stored = await chrome.storage.local.get(['announcementSite']).catch(() => ({}));
+        let storedOrigin;
+        try {
+          storedOrigin = SchoolSiteHelper.parseSchoolSiteUrl(stored.announcementSite).origin;
+        } catch {
+          storedOrigin = undefined;
+        }
+        if (storedOrigin !== site.origin) {
+          await permissions.remove({ origins: [originPattern] }).catch(() => {});
+        }
+      }
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
       return;
     }

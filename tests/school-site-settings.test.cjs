@@ -59,7 +59,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function options(granted, initial, write) {
+async function options(granted, initial, write, permissions = {}) {
   const stored = { announcementSite: site, announcementEntry: entry };
   const fields = new Map();
   const calls = [];
@@ -91,7 +91,7 @@ async function options(granted, initial, write) {
       }) }
     },
     tabs: { create: async ({ url }) => calls.push(['tab', url]) },
-    permissions: { request: async ({ origins }) => {
+    permissions: { ...permissions, request: async ({ origins }) => {
       calls.push(['request', origins[0]]);
       return granted;
     } }
@@ -187,6 +187,31 @@ test('permission wait aborts save after external change', async () => {
   assert.deepEqual(h.calls, [['request', site + '*']]);
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
 });
+
+for (const [name, hadPermission, sameOrigin, shouldRemove] of [
+  ['new permission for another school', false, false, true],
+  ['existing permission', true, false, false],
+  ['saved school has the same origin', false, true, false]
+]) {
+  test('cancelled save handles ' + name, async () => {
+    const permission = deferred();
+    const removed = [];
+    const h = await options(permission.promise, undefined, undefined, {
+      contains: async () => hadPermission,
+      remove: async ({ origins }) => removed.push(origins[0])
+    });
+    const saving = h.submit();
+    const next = sameOrigin ? site : 'https://other.example.org/';
+    h.listeners.forEach(fn => fn({
+      announcementSite: { newValue: next },
+      announcementEntry: { newValue: tadnews }
+    }, 'local'));
+    permission.resolve(true);
+    await saving;
+    assert.deepEqual(h.calls, [['request', site + '*']]);
+    assert.deepEqual(removed, shouldRemove ? [site + '*'] : []);
+  });
+}
 
 test('external update during pending set wins after submit', async () => {
   const write = deferred();
@@ -293,6 +318,39 @@ test('late announcement settings read preserves change events', async () => {
   read.resolve({ announcementSite: site, announcementEntry: entry });
   await new Promise(setImmediate);
   assert.equal(vm.runInContext('announcementEntry().href', h.context), tadnews);
+});
+
+test('school switch clears old choices immediately and cancels pending publish', async () => {
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry }
+  });
+  await new Promise(setImmediate);
+  const get = id => h.elements.get(id);
+  assert.ok(get('tags').children.length);
+  assert.ok(get('groups').children.length);
+  get('title').value = 'News';
+  get('body').value = '<p>Welcome</p>';
+  get('post-publish-actions').hidden = false;
+  const permission = deferred();
+  const { chrome } = h.context;
+  chrome.permissions.request = () => permission.promise;
+  chrome.permissions.contains = async () => false;
+  const publishing = get('publish').click();
+  const next = 'https://other.example.org/';
+  chrome.changed({
+    announcementSite: { newValue: next },
+    announcementEntry: { newValue: entry.replace(site, next) }
+  }, 'local');
+  assert.equal(get('tags').children.length, 0);
+  assert.equal(get('groups').children.length, 0);
+  assert.equal(get('tab').children.length, 1);
+  assert.equal(get('tab').children[0].text, '請先讀取分頁');
+  assert.equal(get('tab').value, '');
+  assert.equal(get('post-publish-actions').hidden, true);
+  permission.resolve(true);
+  await publishing;
+  assert.equal(h.fetchCalls.some(({ init }) => init.method === 'POST'), false);
 });
 
 test('stale fetch cannot render and reconnects to the new school', async () => {
