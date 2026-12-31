@@ -59,7 +59,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function options(granted, initial, write, permissions = {}, navigator) {
+async function options(granted, initial, write, permissions = {}, readBack) {
   const stored = { announcementSite: site, announcementEntry: entry };
   const fields = new Map();
   const calls = [];
@@ -76,7 +76,7 @@ async function options(granted, initial, write, permissions = {}, navigator) {
     storage: {
       sync: { get: async defaults => defaults },
       local: {
-        get: async () => initial ?? { ...stored },
+        get: async () => calls.length && readBack ? readBack() : initial ?? { ...stored },
         set: async data => {
           calls.push(['set', { ...data }]);
           Object.assign(stored, data);
@@ -97,7 +97,7 @@ async function options(granted, initial, write, permissions = {}, navigator) {
     } }
   };
   const context = vm.createContext({
-    chrome, navigator, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
+    chrome, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
     GmailHelper: require('../src/gmail-helper.js')
   });
   for (const file of ['school-site-helper.js', 'options.js']) {
@@ -165,52 +165,12 @@ test('external changes preserve edited school input', async () => {
   assert.equal(h.status.textContent, '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。');
 });
 
-test('cancelled save preserves permission while another tab holds a shared lock', async () => {
-  const permission = deferred();
-  const requests = [];
-  const navigator = {
-    locks: {
-      async request(name, options, callback) {
-        if (name === 'gmailRecipients') return callback({});
-        requests.push([name, { ...options }]);
-        return callback(options.mode === 'shared' ? {} : null);
-      }
-    }
-  };
-  let removed = false;
-  const h = await options(permission.promise, undefined, undefined, {
-    contains: async () => false,
-    remove: async () => { removed = true; }
-  }, navigator);
-  const saving = h.submit();
-  const name = `school-site-permission:${new URL(site).origin}`;
-  assert.deepEqual(requests, [[name, { mode: 'shared' }]]);
-  h.listeners.forEach(fn => fn({
-    announcementSite: { newValue: 'https://other.example.org/' }
-  }, 'local'));
-  permission.resolve(true);
-  await saving;
-  assert.deepEqual(requests[1], [name, { mode: 'exclusive', ifAvailable: true }]);
-  assert.equal(removed, false);
-});
-
-test('saved site reports missing permission when access is revoked after request', async () => {
-  const checks = [];
-  const h = await options(true, undefined, undefined, {
-    contains: async () => {
-      checks.push(h.calls.length);
-      return false;
-    }
-  });
-  await h.submit();
-  assert.deepEqual(checks, [0, 2]);
-  assert.match(h.status.textContent, /尚未授權/);
-  assert.doesNotMatch(h.status.textContent, /已儲存並授權/);
-});
-
 test('editing during permission request aborts save', async () => {
   const permission = deferred();
-  const h = await options(permission.promise);
+  const removed = [];
+  const h = await options(permission.promise, undefined, undefined, {
+    remove: async origins => removed.push(origins)
+  });
   const saving = h.submit();
   h.input.value = 'draft';
   h.input.input();
@@ -218,6 +178,7 @@ test('editing during permission request aborts save', async () => {
   await saving;
   assert.deepEqual(h.calls, [['request', site + '*']]);
   assert.equal(h.input.value, 'draft');
+  assert.deepEqual(removed, []);
 });
 
 test('permission wait aborts save after external change', async () => {
@@ -231,30 +192,21 @@ test('permission wait aborts save after external change', async () => {
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
 });
 
-for (const [name, hadPermission, sameOrigin, shouldRemove] of [
-  ['new permission for another school', false, false, true],
-  ['existing permission', true, false, false],
-  ['saved school has the same origin', false, true, false]
-]) {
-  test('cancelled save handles ' + name, async () => {
-    const permission = deferred();
-    const removed = [];
-    const h = await options(permission.promise, undefined, undefined, {
-      contains: async () => hadPermission,
-      remove: async ({ origins }) => removed.push(origins[0])
-    });
-    const saving = h.submit();
-    const next = sameOrigin ? site : 'https://other.example.org/';
-    h.listeners.forEach(fn => fn({
-      announcementSite: { newValue: next },
-      announcementEntry: { newValue: tadnews }
-    }, 'local'));
-    permission.resolve(true);
-    await saving;
-    assert.deepEqual(h.calls, [['request', site + '*']]);
-    assert.deepEqual(removed, shouldRemove ? [site + '*'] : []);
+test('external update during readback wins over stale storage values', async () => {
+  const read = deferred();
+  const started = deferred();
+  const h = await options(true, undefined, undefined, {}, () => {
+    started.resolve();
+    return read.promise;
   });
-}
+  const saving = h.submit();
+  await started.promise;
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await saving;
+  assert.equal(h.news.value, tadnews);
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址。');
+});
 
 test('external update during pending set wins after submit', async () => {
   const write = deferred();
@@ -298,9 +250,10 @@ function harness(options, realPage = true) {
     .replace('async get() { return { ...stored }; }', 'async get() { return options.initial ?? { ...stored }; }')
     .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button']")
     .replace("['title.js', 'announcement.js']", "['title.js', 'school-site-helper.js', 'announcement.js']")
+    .replace('const context = vm.createContext({', 'const context = vm.createContext({ AbortController,')
     .replace('const context = vm.createContext', 'chrome.storage.onChanged = { addListener: fn => chrome.changed = fn }; const context = vm.createContext');
   const createHarness = vm.runInNewContext(fixture + '\ncreateHarness', {
-    require, __dirname, URL, URLSearchParams, FormData, Blob, atob, setTimeout, clearTimeout, setInterval, clearInterval, console
+    require, __dirname, AbortController, URL, URLSearchParams, FormData, Blob, atob, setTimeout, clearTimeout, setInterval, clearInterval, console
   });
   return createHarness(options);
 }
@@ -426,6 +379,35 @@ test('stale fetch cannot render and reconnects to the new school', async () => {
   assert.equal(h.fetchCalls[1].url, nextEntry);
   current.resolve(response(nextEntry));
   await connection();
+  assert.equal(vm.runInContext('inspected.site', h.context), next);
+});
+
+test('switch aborts pending fetch and connects before the old response', async () => {
+  const old = deferred();
+  const current = deferred();
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    fetchHandler: url => url === entry ? old.promise : current.promise
+  });
+  const connection = () => vm.runInContext('connectInFlight', h.context);
+  const response = url => ({ ok: true, url, text: async () => '<form><input id="content_title"></form>' });
+  await new Promise(setImmediate);
+  const first = connection();
+  const next = 'https://other.example.org/';
+  const nextEntry = entry.replace(site, next);
+  const signal = h.fetchCalls[0].init.signal;
+  h.context.chrome.changed({
+    announcementSite: { newValue: next }, announcementEntry: { newValue: nextEntry }
+  }, 'local');
+  assert.equal(signal.aborted, true);
+  await new Promise(setImmediate);
+  assert.equal(h.fetchCalls[1].url, nextEntry);
+  current.resolve(response(nextEntry));
+  await connection();
+  assert.equal(vm.runInContext('inspected.site', h.context), next);
+  old.resolve(response(entry));
+  assert.equal(await first, false);
   assert.equal(vm.runInContext('inspected.site', h.context), next);
 });
 

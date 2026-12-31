@@ -6,9 +6,9 @@ let savedAnnouncementEntry = '';
 let prepared = null;
 let parentDraftReceived = false;
 let connectInFlight = null;
+let connectAbort = null;
 let schoolSettingsVersion = 0;
 const schoolFieldVersion = { announcementSite: 0, announcementEntry: 0 };
-let pendingSchoolReconnect = false;
 const schoolChangedKeys = new Set();
 let syncingFromPreview = false;
 let lastPublished = null;
@@ -445,8 +445,10 @@ function parseAnnouncementForm(doc, pageUrlStr, { allowEdit = false } = {}) {
     : [{ value: el.value, label: ([...(el.labels || [])].map(l => l.textContent).join(' ') || el.parentElement?.textContent || '').trim(), checked: el.checked }]);
   return { form, title, body, controls, choices, snapshot: { tags: choices('tags'), groups: choices('groups'), title: title.value } };
 }
-async function fetchAnnouncementForm(entry, { allowEdit = false } = {}) {
-  const res = await fetch(entry.href, { credentials: 'include', redirect: 'follow' });
+async function fetchAnnouncementForm(entry, { allowEdit = false, signal } = {}) {
+  const res = await fetch(entry.href, signal
+    ? { credentials: 'include', redirect: 'follow', signal }
+    : { credentials: 'include', redirect: 'follow' });
   if (!res.ok) throw new Error(`無法讀取學校公告頁（HTTP ${res.status}）。`);
   const finalUrl = res.url || entry.href;
   if (new URL(finalUrl).origin !== entry.origin) {
@@ -926,10 +928,10 @@ async function collectSelectedAttachments() {
   }
   return files;
 }
-async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion) {
+async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion, signal) {
   if (settingsVersion !== schoolSettingsVersion) return false;
   inspected = null;
-  const { parsed } = await fetchAnnouncementForm(entry);
+  const { parsed } = await fetchAnnouncementForm(entry, { signal });
   if (settingsVersion !== schoolSettingsVersion) return false;
   renderChoices('tags', parsed.snapshot.tags);
   renderChoices('groups', parsed.snapshot.groups);
@@ -1059,8 +1061,13 @@ async function retryAfterLogin() {
   lastLoginRetry = Date.now();
   if (!await hasPermission(siteUrl()) || inspected || connectInFlight) return;
   if (settingsVersion !== schoolSettingsVersion) return;
-  connectInFlight = inspectViaFetch(entry, settingsVersion).catch(() => {}).finally(finishSchoolConnection);
-  await connectInFlight;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const task = inspectViaFetch(entry, settingsVersion, controller?.signal)
+    .catch(() => {})
+    .finally(() => finishSchoolConnection(task, controller));
+  connectInFlight = task;
+  connectAbort = controller;
+  await task;
 }
 document.addEventListener?.('visibilitychange', () => { if (!document.hidden) retryAfterLogin(); });
 window.addEventListener('focus', () => retryAfterLogin());
@@ -1106,17 +1113,15 @@ function reconnectSchool() {
     connectAndInspect({ autoOpen: false, requestPermission: false }).catch(() => {});
   }
 }
-function finishSchoolConnection() {
-  connectInFlight = null;
-  if (pendingSchoolReconnect) {
-    pendingSchoolReconnect = false;
-    reconnectSchool();
-  }
+function finishSchoolConnection(task, controller) {
+  if (connectInFlight === task) connectInFlight = null;
+  if (connectAbort === controller) connectAbort = null;
 }
 async function connectAndInspect({autoOpen = true, requestPermission = true} = {}) {
   if (connectInFlight) return connectInFlight;
   const settingsVersion = schoolSettingsVersion;
-  connectInFlight = (async () => {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const task = (async () => {
     const url = requestPermission ? await authorize() : siteUrl();
     if (!requestPermission && !await hasPermission(url)) return false;
     if (settingsVersion !== schoolSettingsVersion) return false;
@@ -1129,7 +1134,7 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
     if (tabs.length) renderTabOptions(tabs, $('tab').value);
     if (typeof fetch === 'function') {
       try {
-        return Boolean(await inspectViaFetch(entry, settingsVersion));
+        return Boolean(await inspectViaFetch(entry, settingsVersion, controller?.signal));
       } catch (fetchError) {
         if (settingsVersion !== schoolSettingsVersion) return false;
         if (/尚未登入|導向登入頁|找不到公告表單|編輯既有公告/.test(fetchError.message)) throw fetchError;
@@ -1158,8 +1163,10 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
   })().catch(error => {
     if (settingsVersion !== schoolSettingsVersion) return false;
     throw error;
-  }).finally(finishSchoolConnection);
-  return connectInFlight;
+  }).finally(() => finishSchoolConnection(task, controller));
+  connectInFlight = task;
+  connectAbort = controller;
+  return task;
 }
 async function fillWithRetry(tabId, payload) {
   let activated = false;
@@ -1596,6 +1603,9 @@ function applySchoolSettings(data) {
   updateSchoolSettings(data);
   if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
   schoolSettingsVersion++;
+  connectAbort?.abort();
+  connectAbort = null;
+  connectInFlight = null;
   inspected = null;
   lastPublished = null;
   if ($('tags')) renderChoices('tags', []);
@@ -1608,8 +1618,7 @@ function applySchoolSettings(data) {
   if ($('post-publish-actions')) $('post-publish-actions').hidden = true;
   updateSummary();
   renderPresets();
-  if (connectInFlight) pendingSchoolReconnect = true;
-  else reconnectSchool();
+  reconnectSchool();
 }
 
 chrome.storage.local.get(['announcementSite','announcementEntry','announcementDraft','announcementRemember','announcementLastChoices','announcementPresets']).then(async data=>{

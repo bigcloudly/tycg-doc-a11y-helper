@@ -22,6 +22,7 @@ const schoolForm = document.getElementById('school-site-form');
 schoolForm.noValidate = true;
 const schoolEdited = new Set();
 const schoolEditVersion = { announcementSite: 0, announcementEntry: 0 };
+const schoolSyncVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
 let schoolStateVersion = 0;
 const schoolFields = { announcementSite: schoolSite, announcementEntry: schoolEntry };
@@ -43,6 +44,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.announcementSite || changes.announcementEntry) schoolStateVersion++;
   for (const [key, field] of Object.entries(schoolFields)) {
     if (!changes[key]) continue;
+    schoolSyncVersion[key]++;
     schoolSynced.add(key);
     if (schoolEdited.has(key)) {
       schoolStatus.textContent = '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。';
@@ -64,74 +66,28 @@ document.getElementById('school-site-login').addEventListener('click', async () 
 
 schoolForm.addEventListener('submit', async event => {
   event.preventDefault();
-  let releaseShared;
-  let dropped = false;
-  function dropShared() {
-    dropped = true;
-    releaseShared?.();
-  }
   try {
     const { site, entry } = SchoolSiteHelper.parseAnnouncementEntryUrl(schoolSite.value, schoolEntry.value);
-    const lockName = `school-site-permission:${site.origin}`;
-    const locks = typeof navigator !== 'undefined' && navigator.locks?.request ? navigator.locks : null;
-    const sharedReady = new Promise(acquired => {
-      if (!locks) {
-        acquired();
-        return;
-      }
-      locks.request(lockName, { mode: 'shared' }, () => {
-        const held = new Promise(release => {
-          releaseShared = release;
-          if (dropped) release();
-        });
-        acquired();
-        return held;
-      }).catch(acquired);
-    });
     const submitVersion = schoolStateVersion;
     const originPattern = `${site.origin}/*`;
     const permissions = chrome.permissions;
-    const hadPermissionPromise = new Promise(resolve => {
-      resolve(permissions?.contains ? permissions.contains({ origins: [originPattern] }) : true);
-    }).then(Boolean, () => true);
     const granted = permissions?.request
       ? Boolean(await permissions.request({ origins: [originPattern] }))
       : false;
     if (submitVersion !== schoolStateVersion) {
-      await sharedReady;
-      dropShared();
-      if (granted && permissions?.remove && !(await hadPermissionPromise)) {
-        async function revokeIfUnused() {
-          const stored = await chrome.storage.local.get(['announcementSite']).catch(() => ({}));
-          let storedOrigin;
-          try {
-            storedOrigin = SchoolSiteHelper.parseSchoolSiteUrl(stored.announcementSite).origin;
-          } catch {
-            storedOrigin = undefined;
-          }
-          if (storedOrigin !== site.origin) {
-            await permissions.remove({ origins: [originPattern] }).catch(() => {});
-          }
-        }
-        if (locks) {
-          await locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, async lock => {
-            if (lock) await revokeIfUnused();
-          }).catch(() => {});
-        } else {
-          await revokeIfUnused();
-        }
-      }
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
       return;
     }
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
     await chrome.storage.local.set(normalized);
-    await sharedReady;
+    const readSyncVersions = { ...schoolSyncVersion };
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));
-    const conflicted = Object.keys(schoolFields).some(key => (latest[key] ?? '') !== normalized[key]);
+    const syncChanged = Object.keys(schoolFields).some(key => schoolSyncVersion[key] !== readSyncVersions[key]);
+    const conflicted = syncChanged || Object.keys(schoolFields).some(key => (latest[key] ?? '') !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
-      if (schoolEditVersion[key] === savedVersions[key]) {
+      if (schoolEditVersion[key] === savedVersions[key] &&
+          schoolSyncVersion[key] === readSyncVersions[key]) {
         field.value = latest[key] ?? '';
         schoolEdited.delete(key);
       }
@@ -140,15 +96,12 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
       return;
     }
-    const effectiveGranted = granted && (!permissions?.contains ||
-      Boolean(await Promise.resolve(permissions.contains({ origins: [originPattern] })).catch(() => false)));
-    schoolStatus.textContent = effectiveGranted
+    schoolStatus.textContent = granted
       ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
       : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
   } catch (error) {
     schoolStatus.textContent = error.message;
-  } finally {
-    dropShared();
+
   }
 });
 
