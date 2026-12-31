@@ -166,13 +166,35 @@ function Copy-Component([string]$Name) {
 }
 
 function Test-HelperReady([string]$Root, [int]$Timeout) {
+  $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Where-Object { $_.OwningProcess -gt 0 } | Select-Object -ExpandProperty OwningProcess -Unique)
+  if (!$listeners.Count) { return $false }
+
+  $owned = @{}
+  foreach ($helper in (Get-OwnedHelper $Root)) {
+    $owned[$helper.ProcessId] = $true
+  }
+  $processes = @{}
+  foreach ($process in (Get-CimInstance Win32_Process)) {
+    $processes[$process.ProcessId] = $process
+  }
+  foreach ($listener in $listeners) {
+    $current = $listener
+    while (!$owned.ContainsKey($current)) {
+      $child = $processes[$current]
+      $parent = if ($child) { $processes[$child.ParentProcessId] }
+      if (!$parent -or $parent.CreationDate -ge $child.CreationDate) {
+        throw "連接埠 $Port 已被其他程式佔用，請先關閉佔用程式後再試。"
+      }
+      $current = $parent.ProcessId
+    }
+  }
+
   try {
     $ping = Invoke-RestMethod "http://127.0.0.1:$Port/ping" -Method Post -TimeoutSec $Timeout
   } catch {
-    if (!$_.Exception.Response) { return $false }
-    $ping = $null
+    return $false
   }
-  if (!(Test-OwnedHelperRunning $Root)) { throw "埠號 $Port 已被其他程式佔用。" }
   return $ping.ok -and $ping.status -eq 'ready'
 }
 
