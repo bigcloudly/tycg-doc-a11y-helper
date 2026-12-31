@@ -137,6 +137,12 @@ test('publish reports safe HTTP diagnostics', async t => {
   await assert.rejects(result, { message: 'Publish failed: HTTP 400: FAILED_PRECONDITION: Item is already pending review' });
 });
 
+test('publish redacts URL-encoded credentials', async t => {
+  const error = { message: 'secret=ab%2Bc%2Fd' };
+  const { result } = submit(t, [oauth, done, { error }], { CWS_CLIENT_SECRET: 'ab+c/d' });
+  await assert.rejects(result, { message: 'Publish failed: secret=[REDACTED]' });
+});
+
 test('publish redacts credentials and identifiers on HTTP success', async t => {
   const values = [env.CWS_CLIENT_ID, env.CWS_CLIENT_SECRET, env.CWS_REFRESH_TOKEN,
     oauth.access_token, env.CWS_PUBLISHER_ID, env.CWS_EXTENSION_ID, 'Bearer xxx', 'ya29.foo', '1//bar'];

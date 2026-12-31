@@ -65,9 +65,11 @@ function formatApiError(label, response, data, secrets) {
   const parts = [label + ' failed'];
   if (!response.ok && Number.isInteger(response.status)) parts.push('HTTP ' + response.status);
   const error = data?.error;
+  const credentials = new Set(secrets.filter(Boolean));
   if (label === 'OAuth') {
     if (['invalid_grant', 'invalid_client', 'invalid_request', 'unauthorized_client',
-      'unsupported_grant_type', 'invalid_scope'].includes(error)) parts.push(error);
+      'unsupported_grant_type', 'invalid_scope'].includes(error) && !credentials.has(error))
+      parts.push(error);
   } else if (error && typeof error === 'object') {
     const allowedStatuses = [
       'INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'OUT_OF_RANGE', 'UNAUTHENTICATED',
@@ -75,13 +77,14 @@ function formatApiError(label, response, data, secrets) {
       'CANCELLED', 'DATA_LOSS', 'UNKNOWN', 'INTERNAL', 'UNAVAILABLE', 'DEADLINE_EXCEEDED',
       'UNIMPLEMENTED'
     ];
-    const credentials = new Set(secrets.filter(Boolean));
     if (allowedStatuses.includes(error.status) && !credentials.has(error.status))
       parts.push(error.status);
     if (typeof error.message === 'string') {
       const original = error.message;
       const ranges = [];
-      for (const value of credentials) {
+      const literals = new Set(credentials);
+      for (const value of credentials) literals.add(encodeURIComponent(value));
+      for (const value of literals) {
         let start = original.indexOf(value);
         while (start !== -1) {
           ranges.push([start, start + value.length]);
