@@ -85,18 +85,28 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
       return;
     }
+    const previous = await chrome.storage.local.get(['announcementEntry', 'announcementLastChoices']);
+    if (submitVersion !== schoolStateVersion) return;
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
     for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
-    await chrome.storage.local.set(normalized);
+    const choices = previous.announcementLastChoices;
+    const prevEntry = previous.announcementEntry;
+    const values = { ...normalized };
+    if (prevEntry && prevEntry !== entry.href && choices && Object.hasOwn(choices, site.origin)) {
+      values.announcementLastChoices = { ...choices };
+      delete values.announcementLastChoices[site.origin];
+    }
+    await chrome.storage.local.set(values);
     const readSyncVersions = { ...schoolSyncVersion };
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));
-    const externalSync = key => schoolSyncVersion[key] !== readSyncVersions[key] &&
-      schoolSyncedValue[key] !== normalized[key];
-    const conflicted = Object.keys(schoolFields).some(key => externalSync(key) || (latest[key] ?? '') !== normalized[key]);
+    const resolvedValue = key => (schoolSyncVersion[key] !== readSyncVersions[key]
+      ? schoolSyncedValue[key]
+      : (latest[key] ?? ''));
+    const conflicted = Object.keys(schoolFields).some(key => resolvedValue(key) !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
       if (schoolEditVersion[key] === savedVersions[key]) {
-        field.value = externalSync(key) ? schoolSyncedValue[key] : (latest[key] ?? '');
+        field.value = resolvedValue(key);
         schoolEdited.delete(key);
       }
     }

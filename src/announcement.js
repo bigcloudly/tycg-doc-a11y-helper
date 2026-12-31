@@ -10,6 +10,7 @@ let connectAbort = null;
 let schoolSettingsVersion = 0;
 let inspectRequestVersion = 0;
 let skipAutoApplyRemembered = false;
+let entrySwitched = false;
 let tabSelectionVersion = 0;
 const schoolFieldVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolChangedKeys = new Set();
@@ -636,7 +637,9 @@ function applyRememberedChoiceIfEnabled() {
   }
   const entryKey = currentEntryKey();
   const origin = currentOriginKey();
-  const last = (entryKey && savedLastChoices[entryKey]) || (origin && savedLastChoices[origin]);
+  const allowLegacy = origin && !entrySwitched &&
+    !Object.keys(savedLastChoices).some(key => key.startsWith(origin + '/'));
+  const last = (entryKey && savedLastChoices[entryKey]) || (allowLegacy && savedLastChoices[origin]);
   if (!rememberChoices || !last) {
     updateAudienceText();
     return false;
@@ -1068,14 +1071,17 @@ async function publishDirectly(entry, payload, attachments = [], unchanged = () 
   const editUrl = deriveEditUrl(entry, resultUrl, resultDoc);
   return { ok: true, url: resultUrl, editUrl, attachmentCount: attachments.length };
 }
-async function inspect(settingsVersion = schoolSettingsVersion) {
+async function inspect(settingsVersion = schoolSettingsVersion, expectedTabId, expectedTabVersion) {
+  const tabId = expectedTabId ?? Number($('tab').value);
+  const matchesSelection = () => settingsVersion === schoolSettingsVersion &&
+    (expectedTabVersion === undefined || expectedTabVersion === tabSelectionVersion) &&
+    Number($('tab').value) === tabId;
+  if (!matchesSelection()) return false;
   const requestVersion = ++inspectRequestVersion;
-  if (settingsVersion !== schoolSettingsVersion) return false;
   inspected=null;
-  const tabId = Number($('tab').value);
   const expectedSite = siteUrl();
   const expectedEntry = announcementEntry();
-  const isCurrent = () => settingsVersion === schoolSettingsVersion && requestVersion === inspectRequestVersion && Number($('tab').value) === tabId;
+  const isCurrent = () => matchesSelection() && requestVersion === inspectRequestVersion;
   const data = await run('inspect', {}, { tabId, expectedSite, expectedEntry, isCurrent });
   if (!data || !isCurrent()) return false;
   renderChoices('tags',data.tags); renderChoices('groups',data.groups);
@@ -1116,29 +1122,37 @@ if ($('title-toggle')) handle('title-toggle', () => {
   $('title').value = $('title').value === originalTitle ? tidyTitle(originalTitle) : originalTitle;
   showTitleChoice();
 });
-async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettingsVersion) {
-  if (settingsVersion !== schoolSettingsVersion) return false;
+async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettingsVersion, tabVersion = tabSelectionVersion) {
+  const stale = () => settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion;
+  if (stale()) return false;
   report('正在背景開啟學校公告頁並讀取標籤／群組（無需切換分頁）…');
   const tab = await chrome.tabs.create({url:entry.href, active:false});
+  const discard = () => {
+    chrome.tabs?.remove?.(tab.id).catch(() => {});
+    return false;
+  };
   try {
+    if (stale()) return discard();
     await waitForTabComplete(tab.id);
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    if (stale()) return discard();
     const tabs = await querySchoolTabs(entry.origin);
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    if (stale()) return discard();
     if (tabs.length) renderTabOptions(tabs, tab.id);
     else $('tab').replaceChildren(new Option('背景公告分頁', tab.id));
     $('tab').value = String(tab.id);
     try {
-      return await inspect(settingsVersion);
+      const result = await inspect(settingsVersion, tab.id, tabVersion);
+      return stale() ? discard() : result;
     } catch (firstError) {
-      if (settingsVersion !== schoolSettingsVersion) return false;
+      if (stale()) return discard();
       await sleep(400);
-      if (settingsVersion !== schoolSettingsVersion) return false;
-      return await inspect(settingsVersion);
+      if (stale()) return discard();
+      const result = await inspect(settingsVersion, tab.id, tabVersion);
+      return stale() ? discard() : result;
     }
   } catch (error) {
-    if (chrome.tabs?.remove) chrome.tabs.remove(tab.id).catch(()=>{});
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    discard();
+    if (stale()) return false;
     if (/找不到公告表單|分頁已離開指定學校/.test(error.message)) {
       throw new Error('學校網站尚未登入或已導向登入頁，請先按「開啟學校登入」完成登入，回到這裡會自動讀取標籤。');
     }
@@ -1166,25 +1180,29 @@ function finishSchoolConnection(task, controller) {
   if (connectAbort === controller) connectAbort = null;
 }
 async function connectAndInspect({autoOpen = true, requestPermission = true} = {}) {
+  const tabVersion = tabSelectionVersion;
   if (connectInFlight) return connectInFlight;
   const settingsVersion = schoolSettingsVersion;
+  const stale = () => settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const task = (async () => {
     const url = requestPermission ? await authorize() : siteUrl();
+    if (stale()) return false;
     if (!requestPermission && !await hasPermission(url)) return false;
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    if (stale()) return false;
     const entry = announcementEntry();
     if ($('site') && $('entry')) {
       await chrome.storage.local.set({announcementSite:url.href, announcementEntry:entry.href});
     }
+    if (stale()) return false;
     const tabs = await querySchoolTabs(url.origin);
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    if (stale()) return false;
     if (tabs.length) renderTabOptions(tabs, $('tab').value);
     if (typeof fetch === 'function') {
       try {
         return Boolean(await inspectViaFetch(entry, settingsVersion, controller?.signal));
       } catch (fetchError) {
-        if (settingsVersion !== schoolSettingsVersion) return false;
+        if (stale()) return false;
         if (/尚未登入|導向登入頁|找不到公告表單|編輯既有公告/.test(fetchError.message)) throw fetchError;
       }
     }
@@ -1193,22 +1211,24 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
     const target = (currentTab && isMatchingAnnouncementTab(currentTab, entry))
       ? currentTab
       : tabs.find(tab=>isMatchingAnnouncementTab(tab, entry));
+    if (stale()) return false;
     if (target) {
       renderTabOptions(tabs, target.id);
       try {
         await waitForTabComplete(target.id);
-        return Boolean(await inspect(settingsVersion));
+        if (stale()) return false;
+        return Boolean(await inspect(settingsVersion, target.id, tabVersion));
       } catch (error) {
-        if (settingsVersion !== schoolSettingsVersion) return false;
+        if (stale()) return false;
         if (!autoOpen) throw error;
       }
     }
     if (!autoOpen) {
       throw new Error('找不到符合目前公告入口的已開啟分頁，請按「讀取標籤／群組（不開分頁）」重新連線。');
     }
-    return Boolean(await openBackgroundTabAndInspect(entry, settingsVersion));
-  })().catch(error => {
-    if (settingsVersion !== schoolSettingsVersion) return false;
+    return Boolean(await openBackgroundTabAndInspect(entry, settingsVersion, tabVersion));
+  })().then(result => !stale() && result).catch(error => {
+    if (stale()) return false;
     throw error;
   }).finally(() => finishSchoolConnection(task, controller));
   connectInFlight = task;
@@ -1682,7 +1702,19 @@ function applySchoolSettings(data) {
   if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
   schoolSettingsVersion++;
   inspectRequestVersion++;
-  if (previousEntry && previousEntry !== savedAnnouncementEntry) skipAutoApplyRemembered = true;
+  if (previousEntry && previousEntry !== savedAnnouncementEntry) {
+    skipAutoApplyRemembered = true;
+    entrySwitched = true;
+    const origins = new Set([currentOriginKey(), URL.parse(previousEntry)?.origin]);
+    let removed = false;
+    for (const origin of origins) {
+      if (origin && Object.hasOwn(savedLastChoices, origin)) {
+        delete savedLastChoices[origin];
+        removed = true;
+      }
+    }
+    if (removed) chrome.storage.local.set({ announcementLastChoices: savedLastChoices }).catch(() => {});
+  }
   connectAbort?.abort();
   connectAbort = null;
   connectInFlight = null;

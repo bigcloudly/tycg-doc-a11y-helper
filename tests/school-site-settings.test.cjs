@@ -125,7 +125,7 @@ async function options(granted, initial, write, permissions = {}, readBack) {
     storage: {
       sync: { get: async defaults => defaults },
       local: {
-        get: async () => calls.length && readBack ? readBack() : initial ?? { ...stored },
+        get: async () => calls.some(([action]) => action === "set") && readBack ? readBack() : initial ?? { ...stored },
         set: async data => {
           calls.push(['set', { ...data }]);
           Object.assign(stored, data);
@@ -259,6 +259,35 @@ test('matching save echo clears edited state during readback', async () => {
   assert.equal(h.news.value, tadnews);
 });
 
+test('readback uses the final sync value after an intermediate change', async () => {
+  const read = deferred();
+  const started = deferred();
+  const h = await options(true, undefined, undefined, {}, () => {
+    started.resolve();
+    return read.promise;
+  });
+  h.news.input();
+  const saving = h.submit();
+  await started.promise;
+  for (const newValue of [tadnews, entry]) {
+    h.listeners.forEach(fn => fn({ announcementEntry: { newValue } }, 'local'));
+  }
+  read.resolve({ announcementSite: site, announcementEntry: tadnews });
+  await saving;
+  assert.equal(h.news.value, entry);
+  assert.match(h.status.textContent, /^\u5df2\u5132\u5b58\u4e26\u6388\u6b0a\u5b78\u6821\u7db2\u7ad9/);
+});
+
+test('options removes only the legacy origin when switching departments', async () => {
+  const origin = new URL(site).origin;
+  const initial = { announcementSite: site, announcementEntry: entry,
+    announcementLastChoices: { [origin]: {}, [entry]: {} } };
+  const h = await options(true, initial);
+  h.news.value = entry + '&department_id=20';
+  await h.submit();
+  assert.deepEqual(Object.keys(h.calls[1][1].announcementLastChoices), [entry]);
+});
+
 test('external update during readback wins over stale storage values', async () => {
   const read = deferred();
   const started = deferred();
@@ -319,6 +348,7 @@ test('edits during storage writes survive delayed onChanged', async () => {
 function harness(options, realPage = true) {
   let fixture = source('announcement-background.test.cjs').split('\ntest(')[0];
   if (realPage) fixture = fixture
+    .replace('const stored = { ...(options.storage || {}) };', 'const stored = options.sharedStorage ?? { ...(options.storage || {}) };')
     .replace('async get() { return { ...stored }; }', 'async get() { return options.initial ?? { ...stored }; }')
     .replace("['site', 'input'], ['entry', 'input']", "['school-site-summary', 'p'], ['open-school-settings', 'button']")
     .replace("['title.js', 'announcement.js']", "['title.js', 'school-site-helper.js', 'announcement.js']")
@@ -686,6 +716,41 @@ test('manual inspection wins over a delayed background fetch', async () => {
   assert.deepEqual(h.elements.get('groups').children, groups);
 });
 
+test('manual tab selection supersedes a connection waiting for the old tab', async () => {
+  const wait = deferred();
+  const started = deferred();
+  const manual = deferred();
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [1, 2].map(id => ({ id, url: entry, status: 'complete' })),
+    fetchHandler: async () => { throw new Error('offline'); },
+    executeScript: () => manual.promise
+  });
+  const run = code => vm.runInContext(code, h.context);
+  h.context.waitForTabComplete = id => {
+    if (id === 1) {
+      started.resolve();
+      return wait.promise;
+    }
+  };
+  await started.promise;
+  const old = run('connectInFlight');
+  const tab = h.elements.get('tab');
+  tab.value = '2';
+  const change = tab.dispatch('change');
+  await new Promise(setImmediate);
+  const options = tab.children.slice();
+  wait.resolve();
+  assert.equal(await old, false);
+  assert.deepEqual(tab.children, options);
+  assert.equal(tab.value, '2');
+  manual.resolve([{ result: { groups: [], tags: [] } }]);
+  await change;
+  await new Promise(setImmediate);
+  assert.equal(run('inspected.tabId'), 2);
+});
+
 test('department switch skips legacy groups and saves under the new entry', async () => {
   const first = entry + '&department_id=10';
   const next = entry + '&department_id=20';
@@ -699,10 +764,25 @@ test('department switch skips legacy groups and saves under the new entry', asyn
   await new Promise(setImmediate);
   const run = code => vm.runInContext(code, h.context);
   run("rememberChoices = true; savedLastChoices = { [currentOriginKey()]: { groups: ['19'] } }");
+  h.stored.announcementEntry = next;
+  h.stored.announcementRemember = true;
   h.context.chrome.changed({ announcementEntry: { newValue: next } }, 'local');
   await run('connectInFlight');
   assert.equal(run('inspected.entry'), next);
   assert.equal(run("selected('groups').length"), 0);
+  await run('inspect()');
+  assert.equal(run("selected('groups').length"), 0);
+  assert.equal(Object.hasOwn(h.stored.announcementLastChoices, new URL(site).origin), false);
+  const reopened = harness({
+    sharedStorage: h.stored,
+    permissionGranted: true,
+    tabs: [{ id: 1, url: next, status: 'complete' }],
+    fetchHandler: async () => { throw new Error('offline'); },
+    executeScript: () => [{ result: { tags: [], groups: [{ value: '19', label: 'Group', checked: false }] } }]
+  });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext('inspected.entry', reopened.context), next);
+  assert.equal(vm.runInContext("selected('groups').length", reopened.context), 0);
   run("applySelectionValues([], ['19'])");
   await run('persistLastChoice()');
   assert.equal(run('savedLastChoices[currentEntryKey()].groups[0]'), '19');
