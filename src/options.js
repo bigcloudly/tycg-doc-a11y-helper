@@ -22,6 +22,7 @@ const schoolForm = document.getElementById('school-site-form');
 schoolForm.noValidate = true;
 const schoolEdited = new Set();
 const schoolEditVersion = { announcementSite: 0, announcementEntry: 0 };
+const schoolSyncedValue = { announcementSite: undefined, announcementEntry: undefined };
 const schoolSyncVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
 let schoolStateVersion = 0;
@@ -45,6 +46,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const [key, field] of Object.entries(schoolFields)) {
     if (!changes[key]) continue;
     schoolSyncVersion[key]++;
+    schoolSyncedValue[key] = changes[key].newValue ?? '';
     schoolSynced.add(key);
     if (schoolEdited.has(key)) {
       schoolStatus.textContent = '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。';
@@ -83,11 +85,12 @@ schoolForm.addEventListener('submit', async event => {
     await chrome.storage.local.set(normalized);
     const readSyncVersions = { ...schoolSyncVersion };
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));
-    const syncChanged = Object.keys(schoolFields).some(key => schoolSyncVersion[key] !== readSyncVersions[key]);
-    const conflicted = syncChanged || Object.keys(schoolFields).some(key => (latest[key] ?? '') !== normalized[key]);
+    const externalSync = key => schoolSyncVersion[key] !== readSyncVersions[key] &&
+      schoolSyncedValue[key] !== normalized[key];
+    const conflicted = Object.keys(schoolFields).some(key => externalSync(key) || (latest[key] ?? '') !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
       if (schoolEditVersion[key] === savedVersions[key] &&
-          schoolSyncVersion[key] === readSyncVersions[key]) {
+          !externalSync(key)) {
         field.value = latest[key] ?? '';
         schoolEdited.delete(key);
       }

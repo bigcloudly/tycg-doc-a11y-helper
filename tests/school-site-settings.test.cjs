@@ -192,6 +192,24 @@ test('permission wait aborts save after external change', async () => {
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
 });
 
+test('matching save echo clears edited state during readback', async () => {
+  const read = deferred();
+  const started = deferred();
+  const h = await options(true, undefined, undefined, {}, () => {
+    started.resolve();
+    return read.promise;
+  });
+  h.news.input();
+  const saving = h.submit();
+  await started.promise;
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: entry } }, 'local'));
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await saving;
+  assert.match(h.status.textContent, /^\u5df2\u5132\u5b58\u4e26\u6388\u6b0a\u5b78\u6821\u7db2\u7ad9/);
+  h.listeners.forEach(fn => fn({ announcementEntry: { newValue: tadnews } }, 'local'));
+  assert.equal(h.news.value, tadnews);
+});
+
 test('external update during readback wins over stale storage values', async () => {
   const read = deferred();
   const started = deferred();
@@ -376,6 +394,40 @@ test('school switch replaces old status and ignores expired connection errors', 
   old.resolve(false);
   await new Promise(setImmediate);
   assert.equal(status.textContent, '背景自動連線未完成：讀取失敗');
+});
+
+test('school switch during fill query discards the old tab and status', async () => {
+  const h = harness({ permissionGranted: true, storage: { announcementSite: site, announcementEntry: entry } });
+  await new Promise(setImmediate);
+  const get = id => h.elements.get(id);
+  get('title').value = 'News';
+  get('body').value = '<p>Welcome</p>';
+  const pending = deferred();
+  const calls = [];
+  const { chrome } = h.context;
+  h.context.querySchoolTabs = () => {
+    calls.push('query');
+    return pending.promise;
+  };
+  h.context.waitForTabComplete = async () => {};
+  h.context.connectAndInspect = async () => false;
+  chrome.scripting.executeScript = async () => calls.push('script');
+  chrome.tabs.update = async () => calls.push('activate');
+  const filling = get('fill').click();
+  const next = 'https://other.example.org/';
+  chrome.changed({
+    announcementSite: { newValue: next },
+    announcementEntry: { newValue: entry.replace(site, next) }
+  }, 'local');
+  await new Promise(setImmediate);
+  const status = get('status').textContent;
+  const selectedTab = get('tab').value;
+  pending.resolve([{ id: 42, url: entry }]);
+  await filling;
+  assert.equal(vm.runInContext('inspected', h.context), null);
+  assert.equal(get('tab').value, selectedTab);
+  assert.equal(get('status').textContent, status);
+  assert.deepEqual(calls, ['query']);
 });
 
 test('school switch clears old choices immediately and cancels pending publish', async () => {
