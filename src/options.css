@@ -35,6 +35,7 @@ label {
   font-weight: 700;
 }
 
+input[type="url"],
 input[type="text"],
 input:not([type]),
 form select {
@@ -102,6 +103,12 @@ output {
 }
 
 #gmail-recipients { margin-top: 20px; overflow-wrap: anywhere; }
+#school-site-form,
+#gmail-account-form { margin-top: 20px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button.btn-secondary { background: white; color: #662E2A; border: 1px solid #DC9AA8; }
+button.btn-secondary:hover:not(:disabled) { background: #F9E5E9; }
+#school-site-form h2,
 #gmail-recipients h2 { margin: 0; font-size: 19px; color: #84423C; }
 #gmail-recipients input[type="email"] {
   min-height: 40px;

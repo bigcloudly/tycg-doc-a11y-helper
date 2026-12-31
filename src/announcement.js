@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const HELPER_URL = 'http://127.0.0.1:17630';
 let inspected = null;
+let savedAnnouncementSite = '';
+let savedAnnouncementEntry = '';
 let prepared = null;
 let parentDraftReceived = false;
 let connectInFlight = null;
@@ -118,8 +120,9 @@ const report = text => {
   if($('connection-status')) $('connection-status').textContent = text;
 };
 function siteUrl() {
-  if(!$('site').value.trim()) throw new Error('請先貼上自己的學校網站網址。');
-  const raw = $('site').value.trim();
+  const raw = ($('site')?.value ?? savedAnnouncementSite).trim();
+  if (!raw) throw new Error('請先至「面板與系統設定」設定學校網站網址。');
+  if (typeof SchoolSiteHelper !== 'undefined') return SchoolSiteHelper.parseSchoolSiteUrl(raw);
   const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('請輸入 HTTPS 學校網址。');
   url.search = ''; url.hash = '';
@@ -142,9 +145,11 @@ async function authorize() {
 }
 function announcementEntry() {
   const site = siteUrl();
-  if(!$('entry').value.trim()) throw new Error('請先登入自己的學校，複製新增公告完整網址並貼上。');
-  const entry = new URL($('entry').value.trim());
-  if(entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
+  const raw = ($('entry')?.value ?? savedAnnouncementEntry).trim();
+  if (!raw) throw new Error('請先至「面板與系統設定」設定新增公告完整網址。');
+  if (typeof SchoolSiteHelper !== 'undefined') return SchoolSiteHelper.parseAnnouncementEntryUrl(site.href, raw).entry;
+  const entry = new URL(raw);
+  if(entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
   const school = /\/modules\/school\/index\.php$/.test(entry.pathname) && entry.searchParams.get('op') === 'school_content_create' && entry.searchParams.get('type') === 'news' && !entry.searchParams.get('content_id');
   const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname) && !entry.searchParams.get('nsn');
   if(!school && !tadnews) throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
@@ -1128,7 +1133,14 @@ async function fillWithRetry(tabId, payload) {
 }
 // Opening a tab needs no school host permission. Request it only when reading
 // or filling the school form, so sign-in remains available before authorization.
-handle('login',async()=>{ const url=siteUrl(); await chrome.storage.local.set({announcementSite:url.href}); await chrome.tabs.create({url:url.href}); report('已開啟學校網站，請從網站登入。登入後開啟新增公告，複製完整網址貼到本頁第二欄；已填過網址時，回到這裡會自動讀取標籤。'); });
+if ($('open-school-settings')) handle('open-school-settings', async () => {
+  try {
+    const result = await chrome.runtime.sendMessage({ type: 'OPEN_PANEL_OPTIONS' });
+    if (result?.ok !== false) return;
+  } catch {}
+  await chrome.runtime.openOptionsPage?.();
+});
+handle('login',async()=>{ const url=siteUrl(); await chrome.storage.local.set({announcementSite:url.href}); await chrome.tabs.create({url:url.href}); report('已開啟學校網站，請從網站登入。登入後若尚未設定新增公告網址，請將完整網址貼至「面板與系統設定」；已填過網址時，回到這裡會自動讀取標籤。'); });
 handle('open',async()=>{
   const entry=announcementEntry();
   await chrome.storage.local.set({announcementSite:siteUrl().href,announcementEntry:entry.href});
@@ -1469,9 +1481,43 @@ handle('fill',async()=>{
   if (chrome.tabs?.update) await chrome.tabs.update(tabId,{active:true});
   report('已填入並回讀標籤與群組。請在學校頁面核對內容後按「儲存」。');
 });
+function renderSchoolSiteSummary() {
+  const summary = $('school-site-summary');
+  if (summary) summary.textContent = savedAnnouncementSite
+    ? `目前設定：${savedAnnouncementSite}`
+    : '尚未設定學校網站連線，請先前往「面板與系統設定」完成設定。';
+}
+
+function updateSchoolSettings(data) {
+  if ('announcementSite' in data) {
+    savedAnnouncementSite = typeof data.announcementSite === 'string' ? data.announcementSite : '';
+    if ($('site')) $('site').value = savedAnnouncementSite;
+  }
+  if ('announcementEntry' in data) {
+    savedAnnouncementEntry = typeof data.announcementEntry === 'string' ? data.announcementEntry : '';
+    if ($('entry')) $('entry').value = savedAnnouncementEntry;
+  }
+  renderSchoolSiteSummary();
+}
+
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== 'local' || !(changes.announcementSite || changes.announcementEntry)) return;
+  const previousSite = savedAnnouncementSite;
+  const previousEntry = savedAnnouncementEntry;
+  const data = {};
+  if (changes.announcementSite) data.announcementSite = changes.announcementSite.newValue;
+  if (changes.announcementEntry) data.announcementEntry = changes.announcementEntry.newValue;
+  updateSchoolSettings(data);
+  renderPresets();
+  if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
+  inspected = null;
+  if (!connectInFlight && savedAnnouncementSite && savedAnnouncementEntry) {
+    connectAndInspect({ autoOpen: false, requestPermission: false }).catch(() => {});
+  }
+});
+
 chrome.storage.local.get(['announcementSite','announcementEntry','announcementDraft','announcementRemember','announcementLastChoices','announcementPresets']).then(async data=>{
-  if(data.announcementSite) $('site').value=data.announcementSite;
-  if(data.announcementEntry) $('entry').value=data.announcementEntry;
+  updateSchoolSettings(data);
   if(typeof data.announcementRemember === 'boolean') rememberChoices = data.announcementRemember;
   if($('remember-choices')) $('remember-choices').checked = rememberChoices;
   if(data.announcementLastChoices && typeof data.announcementLastChoices === 'object') savedLastChoices = data.announcementLastChoices;

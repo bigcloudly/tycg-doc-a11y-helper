@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "桃園市公文無障礙轉換與附件下載@光明",
   "description": "擷取桃園市公文、產生公告 HTML 與下載附件，並填入學校網站公告的標題、內容、標籤與可讀群組。",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -30,6 +30,7 @@
       "src/gmail.html",
       "src/gmail.js",
       "src/gmail-helper.js",
+      "src/school-site-helper.js",
       "src/attachment-title.js",
       "src/announcement.html",
       "src/announcement.js",

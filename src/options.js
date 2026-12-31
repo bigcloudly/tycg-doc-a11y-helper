@@ -15,6 +15,52 @@ const visibilityInputs = document.querySelectorAll('#panel-visibility input');
 
 load();
 
+const schoolSite = document.getElementById('school-site-url');
+const schoolEntry = document.getElementById('school-entry-url');
+const schoolStatus = document.getElementById('school-site-status');
+const schoolForm = document.getElementById('school-site-form');
+schoolForm.noValidate = true;
+
+chrome.storage.local.get(['announcementSite', 'announcementEntry']).then(data => {
+  schoolSite.value = data.announcementSite ?? '';
+  schoolEntry.value = data.announcementEntry ?? '';
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (changes.announcementSite) schoolSite.value = changes.announcementSite.newValue ?? '';
+  if (changes.announcementEntry) schoolEntry.value = changes.announcementEntry.newValue ?? '';
+});
+
+document.getElementById('school-site-login').addEventListener('click', async () => {
+  try {
+    const site = SchoolSiteHelper.parseSchoolSiteUrl(schoolSite.value);
+    await chrome.storage.local.set({ announcementSite: site.href });
+    schoolSite.value = site.href;
+    await chrome.tabs.create({ url: site.href });
+    schoolStatus.textContent = '已開啟學校網站，請登入後開啟新增公告、複製完整網址貼回第二欄，再按「儲存並授權學校網站」。';
+  } catch (error) {
+    schoolStatus.textContent = error.message;
+  }
+});
+
+schoolForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const { site, entry } = SchoolSiteHelper.parseAnnouncementEntryUrl(schoolSite.value, schoolEntry.value);
+    const granted = chrome.permissions?.request
+      ? Boolean(await chrome.permissions.request({ origins: [`${site.origin}/*`] }))
+      : false;
+    await chrome.storage.local.set({ announcementSite: site.href, announcementEntry: entry.href });
+    schoolSite.value = site.href;
+    schoolEntry.value = entry.href;
+    schoolStatus.textContent = granted
+      ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
+      : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
+  } catch (error) {
+    schoolStatus.textContent = error.message;
+  }
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 

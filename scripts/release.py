@@ -200,7 +200,7 @@ def check_release(run, plan):
         run("node", "--check", str(file))
     run("node", "--check", "scripts/cws-publish.cjs")
     run("node", "--test", "tests/attachment-title-js.test.cjs",
-        "tests/announcement-background.test.cjs", "tests/archive.test.cjs",
+        "tests/announcement-background.test.cjs", "tests/school-site-settings.test.cjs", "tests/archive.test.cjs",
         "tests/attachments.test.cjs", "tests/monica.test.cjs", "tests/gmail.test.cjs",
         "tests/archive-pager.test.cjs", "tests/version-check.test.cjs", "tests/cws-publish.test.cjs",
         "tests/on-installed.test.cjs", "tests/archive-select-all.test.cjs")

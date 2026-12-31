@@ -496,22 +496,15 @@
   </div>
 
   <div class="status-banner">
-    <output id="connection-status" role="status" aria-live="polite">首次使用：先填寫學校網址並按「開啟學校登入」，登入後開啟新增公告、複製完整網址貼到第二欄，再按「讀取標籤／群組（不開分頁）」。之後開啟本頁會自動背景讀取。</output>
+    <output id="connection-status" role="status" aria-live="polite">首次使用請前往「面板與系統設定」完成學校網站連線設定。授權後開啟本頁會自動背景讀取。</output>
   </div>
 
   <details id="school-settings" class="card" open>
     <summary>學校網站連線設定與分頁管理</summary>
     <div class="details-body">
-      <div class="field">
-        <label for="site">學校網站網址</label>
-        <input id="site" type="url" placeholder="請貼上自己的學校網站 HTTPS 網址" required>
-      </div>
-      <div class="field">
-        <label for="entry">新增公告完整網址（依帳號／處室設定）</label>
-        <input id="entry" type="url" placeholder="登入自己的學校，開啟新增公告後複製完整網址貼上" required>
-      </div>
-      <p class="help-text">首次使用請自行設定以上兩個網址（各校帳號、處室與公告入口不同，請勿使用他人網址）。沿用此 Chrome／Edge 的登入狀態，授權後即自動背景讀取與發佈。</p>
+      <p id="school-site-summary" class="help-text">尚未設定學校網站連線，請先前往「面板與系統設定」完成設定。</p>
       <div class="actions">
+        <button id="open-school-settings" type="button" class="btn-secondary">前往學校網站設定</button>
         <button id="login" type="button" class="btn-secondary">開啟學校登入</button>
         <button id="open" type="button" class="btn-secondary">背景開啟公告分頁</button>
       </div>
@@ -623,5 +616,5 @@
     </div>
   </section>
 </main>
-<script src="vendor/tesseract/tesseract.min.js"></script><script src="title.js"></script><script src="announcement-adapter.js"></script><script src="announcement.js"></script>
+<script src="vendor/tesseract/tesseract.min.js"></script><script src="title.js"></script><script src="announcement-adapter.js"></script><script src="school-site-helper.js"></script><script src="announcement.js"></script>
 </html>
