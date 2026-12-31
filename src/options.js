@@ -90,14 +90,21 @@ schoolForm.addEventListener('submit', async event => {
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
     for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
-    const choices = previous.announcementLastChoices;
-    const prevEntry = previous.announcementEntry;
-    const values = { ...normalized };
-    if (prevEntry && prevEntry !== entry.href && choices && Object.hasOwn(choices, site.origin)) {
-      values.announcementLastChoices = { ...choices };
-      delete values.announcementLastChoices[site.origin];
+    await chrome.storage.local.set(normalized);
+    if (previous.announcementEntry && previous.announcementEntry !== entry.href) {
+      const clean = async () => {
+        const { announcementLastChoices } = await chrome.storage.local.get({ announcementLastChoices: {} });
+        if (!announcementLastChoices || !Object.hasOwn(announcementLastChoices, site.origin)) return;
+        const next = { ...announcementLastChoices };
+        delete next[site.origin];
+        await chrome.storage.local.set({ announcementLastChoices: next });
+      };
+      if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+        await navigator.locks.request('announcementLastChoices', clean);
+      } else {
+        await clean();
+      }
     }
-    await chrome.storage.local.set(values);
     const readSyncVersions = { ...schoolSyncVersion };
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));
     const resolvedValue = key => (schoolSyncVersion[key] !== readSyncVersions[key]

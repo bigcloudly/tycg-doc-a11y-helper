@@ -476,6 +476,9 @@ async function fetchAnnouncementForm(entry, { allowEdit = false, signal } = {}) 
   if (new URL(finalUrl).origin !== entry.origin) {
     throw new Error('學校網站尚未登入或已導向登入頁，請先按「開啟學校登入」完成登入，回到這裡會自動讀取標籤。');
   }
+  if (!allowEdit && !isMatchingAnnouncementTab({ url: finalUrl }, entry)) {
+    throw new Error('學校網站尚未登入或已導向其他入口，請確認登入狀態與新增公告網址。');
+  }
   const html = await res.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
   return { parsed: parseAnnouncementForm(doc, finalUrl, { allowEdit }), finalUrl };
@@ -623,11 +626,26 @@ function renderPresets() {
 function currentEntryKey() {
   try { return announcementEntry().href; } catch { return ''; }
 }
+async function updateLastChoices(mutate) {
+  const run = async () => {
+    const { announcementLastChoices } = await chrome.storage.local.get({ announcementLastChoices: {} });
+    const next = (announcementLastChoices && typeof announcementLastChoices === 'object') ? { ...announcementLastChoices } : {};
+    if (mutate(next) === false) return;
+    await chrome.storage.local.set({ announcementLastChoices: next });
+    savedLastChoices = next;
+  };
+  return typeof navigator !== 'undefined' && navigator.locks?.request
+    ? navigator.locks.request('announcementLastChoices', run)
+    : run();
+}
+
 async function persistLastChoice() {
   const key = currentEntryKey() || currentOriginKey();
   if (!key) return;
-  savedLastChoices = { ...savedLastChoices, [key]: { tags: selected('tags'), groups: selected('groups') } };
-  await chrome.storage.local.set({ announcementLastChoices: savedLastChoices });
+  const choice = { tags: selected('tags'), groups: selected('groups') };
+  await updateLastChoices(next => {
+    next[key] = choice;
+  });
 }
 function applyRememberedChoiceIfEnabled() {
   if (skipAutoApplyRemembered) {
@@ -1127,32 +1145,28 @@ async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettin
   if (stale()) return false;
   report('正在背景開啟學校公告頁並讀取標籤／群組（無需切換分頁）…');
   const tab = await chrome.tabs.create({url:entry.href, active:false});
-  const discard = () => {
-    chrome.tabs?.remove?.(tab.id).catch(() => {});
-    return false;
-  };
   try {
-    if (stale()) return discard();
+    if (stale()) return false;
     await waitForTabComplete(tab.id);
-    if (stale()) return discard();
+    if (stale()) return false;
     const tabs = await querySchoolTabs(entry.origin);
-    if (stale()) return discard();
+    if (stale()) return false;
     if (tabs.length) renderTabOptions(tabs, tab.id);
     else $('tab').replaceChildren(new Option('背景公告分頁', tab.id));
     $('tab').value = String(tab.id);
     try {
       const result = await inspect(settingsVersion, tab.id, tabVersion);
-      return stale() ? discard() : result;
+      return stale() ? false : result;
     } catch (firstError) {
-      if (stale()) return discard();
+      if (stale()) return false;
       await sleep(400);
-      if (stale()) return discard();
+      if (stale()) return false;
       const result = await inspect(settingsVersion, tab.id, tabVersion);
-      return stale() ? discard() : result;
+      return stale() ? false : result;
     }
   } catch (error) {
-    discard();
     if (stale()) return false;
+    if (chrome.tabs?.remove) chrome.tabs.remove(tab.id).catch(() => {});
     if (/找不到公告表單|分頁已離開指定學校/.test(error.message)) {
       throw new Error('學校網站尚未登入或已導向登入頁，請先按「開啟學校登入」完成登入，回到這裡會自動讀取標籤。');
     }
@@ -1684,7 +1698,12 @@ chrome.permissions?.onAdded?.addListener(async () => {
 });
 
 chrome.storage.onChanged?.addListener((changes, area) => {
-  if (area !== 'local' || !(changes.announcementSite || changes.announcementEntry)) return;
+  if (area !== 'local') return;
+  if (changes.announcementLastChoices) {
+    const choices = changes.announcementLastChoices.newValue;
+    savedLastChoices = choices && typeof choices === 'object' ? choices : {};
+  }
+  if (!(changes.announcementSite || changes.announcementEntry)) return;
   const data = {};
   for (const key of ['announcementSite', 'announcementEntry']) {
     if (!changes[key]) continue;
@@ -1706,14 +1725,16 @@ function applySchoolSettings(data) {
     skipAutoApplyRemembered = true;
     entrySwitched = true;
     const origins = new Set([currentOriginKey(), URL.parse(previousEntry)?.origin]);
-    let removed = false;
-    for (const origin of origins) {
-      if (origin && Object.hasOwn(savedLastChoices, origin)) {
-        delete savedLastChoices[origin];
-        removed = true;
+    updateLastChoices(next => {
+      let removed = false;
+      for (const origin of origins) {
+        if (origin && Object.hasOwn(next, origin)) {
+          delete next[origin];
+          removed = true;
+        }
       }
-    }
-    if (removed) chrome.storage.local.set({ announcementLastChoices: savedLastChoices }).catch(() => {});
+      return removed;
+    }).catch(() => {});
   }
   connectAbort?.abort();
   connectAbort = null;

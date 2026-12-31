@@ -285,7 +285,7 @@ test('options removes only the legacy origin when switching departments', async 
   const h = await options(true, initial);
   h.news.value = entry + '&department_id=20';
   await h.submit();
-  assert.deepEqual(Object.keys(h.calls[1][1].announcementLastChoices), [entry]);
+  assert.deepEqual(Object.keys(h.calls[2][1].announcementLastChoices), [entry]);
 });
 
 test('external update during readback wins over stale storage values', async () => {
@@ -763,6 +763,7 @@ test('department switch skips legacy groups and saves under the new entry', asyn
   });
   await new Promise(setImmediate);
   const run = code => vm.runInContext(code, h.context);
+  h.stored.announcementLastChoices = { [new URL(site).origin]: {} };
   run("rememberChoices = true; savedLastChoices = { [currentOriginKey()]: { groups: ['19'] } }");
   h.stored.announcementEntry = next;
   h.stored.announcementRemember = true;
@@ -786,4 +787,51 @@ test('department switch skips legacy groups and saves under the new entry', asyn
   run("applySelectionValues([], ['19'])");
   await run('persistLastChoice()');
   assert.equal(run('savedLastChoices[currentEntryKey()].groups[0]'), '19');
+});
+
+test('department redirect rejects before parsing', async () => {
+  const h = harness({ storage: { announcementSite: site, announcementEntry: entry } });
+  await new Promise(setImmediate);
+  let read = false;
+  h.context.fetch = async () => ({
+    ok: true, url: entry + '&department_id=20',
+    async text() { read = true; return '<form></form>'; }
+  });
+  await assert.rejects(h.context.inspectViaFetch(new URL(entry + '&department_id=10')), /\u5c1a\u672a\u767b\u5165/);
+  assert.equal(read, false);
+});
+
+test('two pages preserve each entry in shared storage', async () => {
+  const entries = [10, 20].map(id => entry + '&department_id=' + id);
+  const pages = entries.map(announcementEntry => harness({
+    storage: { announcementSite: site, announcementEntry }
+  }));
+  await new Promise(setImmediate);
+  for (const page of pages) {
+    page.context.chrome.storage.local = pages[0].context.chrome.storage.local;
+    await vm.runInContext('rememberChoices = true; persistLastChoice()', page.context);
+  }
+  assert.deepEqual(Object.keys(pages[0].stored.announcementLastChoices), entries);
+});
+
+test('tab change during background load keeps the tab open', async () => {
+  const h = harness({
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [{ id: 2, url: entry, status: 'complete' }]
+  });
+  await new Promise(setImmediate);
+  const wait = deferred();
+  const started = deferred();
+  h.context.waitForTabComplete = () => {
+    started.resolve();
+    return wait.promise;
+  };
+  const pending = h.context.openBackgroundTabAndInspect(new URL(entry));
+  await started.promise;
+  const tab = h.elements.get('tab');
+  tab.value = '2';
+  tab.dispatch('change');
+  wait.resolve();
+  assert.equal(await pending, false);
+  assert.equal(h.removedTabs.length, 0);
 });
