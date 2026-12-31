@@ -76,6 +76,7 @@ document.getElementById('school-site-login').addEventListener('click', async () 
 schoolForm.addEventListener('submit', async event => {
   event.preventDefault();
   try {
+    schoolStatus.textContent = '';
     const { site, entry } = SchoolSiteHelper.parseAnnouncementEntryUrl(schoolSite.value, schoolEntry.value);
     const submitVersion = schoolStateVersion;
     const originPattern = `${site.origin}/*`;
@@ -92,7 +93,10 @@ schoolForm.addEventListener('submit', async event => {
     const savedVersions = { ...schoolEditVersion };
     const save = async () => {
       const current = await chrome.storage.local.get(['announcementSite', 'announcementEntry', 'announcementLastChoices']);
-      if (submitVersion !== schoolStateVersion) return;
+      if (submitVersion !== schoolStateVersion) {
+        schoolStatus.textContent = '設定已變更，本次未儲存，請確認目前網址後再按一次儲存。';
+        return;
+      }
       const baselineMoved = Object.keys(schoolFields).some(key =>
         expectedBaseline[key] !== null && (current[key] ?? '') !== expectedBaseline[key]);
       if (baselineMoved) {

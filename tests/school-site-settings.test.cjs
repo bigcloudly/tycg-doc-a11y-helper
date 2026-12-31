@@ -1034,3 +1034,56 @@ test('tab selection during open permission check wins', async () => {
   assert.equal(tab.value, '99');
   assert.deepEqual(calls, []);
 });
+
+test('editing while waiting for the school lock clears prior success and skips saving', async () => {
+  const waiting = deferred();
+  const release = deferred();
+  const navigator = { locks: { async request(name, save) {
+    if (name === 'schoolSiteSettings') {
+      waiting.resolve();
+      await release.promise;
+    }
+    return save();
+  } } };
+  const h = await options(true, { announcementSite: site, announcementEntry: entry }, undefined, {}, undefined, navigator);
+  h.status.textContent = '已儲存並授權';
+  const saving = h.submit();
+  await waiting.promise;
+  assert.equal(h.status.textContent, '');
+  h.news.value = tadnews;
+  h.news.input();
+  release.resolve();
+  await saving;
+  assert.deepEqual(h.calls.map(([action]) => action), ['request']);
+  assert.equal(h.status.textContent, '設定已變更，本次未儲存，請確認目前網址後再按一次儲存。');
+});
+
+for (const refresh of [true, false]) {
+  test(refresh ? 'new inspection cancels waiting fill' : 'fill remembers submitted choices after edits', async () => {
+    const sharedStorage = { announcementSite: site, announcementEntry: entry };
+    const h = harness({ permissionGranted: true, sharedStorage });
+    await new Promise(setImmediate);
+    const get = id => h.elements.get(id);
+    get('title').value = 'News';
+    get('body').value = '<p>Welcome</p>';
+    const pending = deferred();
+    h.context.querySchoolTabs = () => pending.promise;
+    h.context.waitForTabComplete = async () => {};
+    const fills = [];
+    h.context.fillWithRetry = async (id, payload) => fills.push(payload);
+    const filling = get('fill').click();
+    for (const kind of ['tags', 'groups']) get(kind).querySelectorAll = () => [{ value: 'edited' }];
+    if (refresh) vm.runInContext('inspectRequestVersion++', h.context);
+    pending.resolve([{ id: 42, url: entry }]);
+    await filling;
+    if (refresh) {
+      assert.equal(fills.length, 0);
+      assert.equal(sharedStorage.announcementLastChoices, undefined);
+    } else {
+      assert.equal(fills.length, 1);
+      assert.deepEqual(JSON.parse(JSON.stringify(sharedStorage.announcementLastChoices)), {
+        [entry]: { tags: [...fills[0].tags], groups: [...fills[0].groups] }
+      });
+    }
+  });
+}

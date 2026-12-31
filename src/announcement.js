@@ -640,10 +640,13 @@ async function updateLastChoices(mutate) {
     : run();
 }
 
-async function persistLastChoice() {
-  const key = currentEntryKey() || currentOriginKey();
+async function persistLastChoice(override) {
+  const key = override?.key || currentEntryKey() || currentOriginKey();
   if (!key) return;
-  const choice = { tags: selected('tags'), groups: selected('groups') };
+  const choice = {
+    tags: override?.tags ? [...override.tags] : selected('tags'),
+    groups: override?.groups ? [...override.groups] : selected('groups')
+  };
   await updateLastChoices(next => {
     next[key] = choice;
   });
@@ -1625,10 +1628,11 @@ if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () 
   }
 });
 handle('fill',async()=>{
+  const fillInspectVersion = inspectRequestVersion;
   const fillTabVersion = tabSelectionVersion;
   const fillSchoolVersion = schoolSettingsVersion;
   const fillDraft = currentDraftMeta;
-  const isCurrent = () => fillSchoolVersion === schoolSettingsVersion && fillDraft === currentDraftMeta && fillTabVersion === tabSelectionVersion;
+  const isCurrent = () => fillSchoolVersion === schoolSettingsVersion && fillDraft === currentDraftMeta && fillTabVersion === tabSelectionVersion && fillInspectVersion === inspectRequestVersion;
   try {
     const url = siteUrl();
     const entry = announcementEntry();
@@ -1664,7 +1668,7 @@ handle('fill',async()=>{
     }
     const filled = await fillWithRetry(tabId, payload, { isCurrent, expectedSite: url, expectedEntry: entry });
     if (filled === false || !isCurrent()) return;
-    await persistLastChoice();
+    await persistLastChoice({ key: entry.href, tags: payload.tags, groups: payload.groups });
     if (!isCurrent()) return;
     if (chrome.tabs?.update) await chrome.tabs.update(tabId,{active:true});
     if (!isCurrent()) return;
