@@ -59,7 +59,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function options(granted, initial, write, permissions = {}) {
+async function options(granted, initial, write, permissions = {}, navigator) {
   const stored = { announcementSite: site, announcementEntry: entry };
   const fields = new Map();
   const calls = [];
@@ -97,7 +97,7 @@ async function options(granted, initial, write, permissions = {}) {
     } }
   };
   const context = vm.createContext({
-    chrome, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
+    chrome, navigator, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
     GmailHelper: require('../src/gmail-helper.js')
   });
   for (const file of ['school-site-helper.js', 'options.js']) {
@@ -163,6 +163,49 @@ test('external changes preserve edited school input', async () => {
   h.listeners.forEach(fn => fn({ announcementSite: { newValue: site } }, 'local'));
   assert.equal(h.input.value, 'draft');
   assert.equal(h.status.textContent, '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。');
+});
+
+test('cancelled save preserves permission while another tab holds a shared lock', async () => {
+  const permission = deferred();
+  const requests = [];
+  const navigator = {
+    locks: {
+      async request(name, options, callback) {
+        if (name === 'gmailRecipients') return callback({});
+        requests.push([name, { ...options }]);
+        return callback(options.mode === 'shared' ? {} : null);
+      }
+    }
+  };
+  let removed = false;
+  const h = await options(permission.promise, undefined, undefined, {
+    contains: async () => false,
+    remove: async () => { removed = true; }
+  }, navigator);
+  const saving = h.submit();
+  const name = `school-site-permission:${new URL(site).origin}`;
+  assert.deepEqual(requests, [[name, { mode: 'shared' }]]);
+  h.listeners.forEach(fn => fn({
+    announcementSite: { newValue: 'https://other.example.org/' }
+  }, 'local'));
+  permission.resolve(true);
+  await saving;
+  assert.deepEqual(requests[1], [name, { mode: 'exclusive', ifAvailable: true }]);
+  assert.equal(removed, false);
+});
+
+test('saved site reports missing permission when access is revoked after request', async () => {
+  const checks = [];
+  const h = await options(true, undefined, undefined, {
+    contains: async () => {
+      checks.push(h.calls.length);
+      return false;
+    }
+  });
+  await h.submit();
+  assert.deepEqual(checks, [0, 2]);
+  assert.match(h.status.textContent, /尚未授權/);
+  assert.doesNotMatch(h.status.textContent, /已儲存並授權/);
 });
 
 test('editing during permission request aborts save', async () => {

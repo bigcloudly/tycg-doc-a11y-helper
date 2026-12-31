@@ -64,8 +64,30 @@ document.getElementById('school-site-login').addEventListener('click', async () 
 
 schoolForm.addEventListener('submit', async event => {
   event.preventDefault();
+  let releaseShared;
+  let dropped = false;
+  function dropShared() {
+    dropped = true;
+    releaseShared?.();
+  }
   try {
     const { site, entry } = SchoolSiteHelper.parseAnnouncementEntryUrl(schoolSite.value, schoolEntry.value);
+    const lockName = `school-site-permission:${site.origin}`;
+    const locks = typeof navigator !== 'undefined' && navigator.locks?.request ? navigator.locks : null;
+    const sharedReady = new Promise(acquired => {
+      if (!locks) {
+        acquired();
+        return;
+      }
+      locks.request(lockName, { mode: 'shared' }, () => {
+        const held = new Promise(release => {
+          releaseShared = release;
+          if (dropped) release();
+        });
+        acquired();
+        return held;
+      }).catch(acquired);
+    });
     const submitVersion = schoolStateVersion;
     const originPattern = `${site.origin}/*`;
     const permissions = chrome.permissions;
@@ -76,16 +98,27 @@ schoolForm.addEventListener('submit', async event => {
       ? Boolean(await permissions.request({ origins: [originPattern] }))
       : false;
     if (submitVersion !== schoolStateVersion) {
+      await sharedReady;
+      dropShared();
       if (granted && permissions?.remove && !(await hadPermissionPromise)) {
-        const stored = await chrome.storage.local.get(['announcementSite']).catch(() => ({}));
-        let storedOrigin;
-        try {
-          storedOrigin = SchoolSiteHelper.parseSchoolSiteUrl(stored.announcementSite).origin;
-        } catch {
-          storedOrigin = undefined;
+        async function revokeIfUnused() {
+          const stored = await chrome.storage.local.get(['announcementSite']).catch(() => ({}));
+          let storedOrigin;
+          try {
+            storedOrigin = SchoolSiteHelper.parseSchoolSiteUrl(stored.announcementSite).origin;
+          } catch {
+            storedOrigin = undefined;
+          }
+          if (storedOrigin !== site.origin) {
+            await permissions.remove({ origins: [originPattern] }).catch(() => {});
+          }
         }
-        if (storedOrigin !== site.origin) {
-          await permissions.remove({ origins: [originPattern] }).catch(() => {});
+        if (locks) {
+          await locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, async lock => {
+            if (lock) await revokeIfUnused();
+          }).catch(() => {});
+        } else {
+          await revokeIfUnused();
         }
       }
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
@@ -94,6 +127,7 @@ schoolForm.addEventListener('submit', async event => {
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
     await chrome.storage.local.set(normalized);
+    await sharedReady;
     const latest = await chrome.storage.local.get(Object.keys(schoolFields));
     const conflicted = Object.keys(schoolFields).some(key => (latest[key] ?? '') !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
@@ -106,11 +140,15 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
       return;
     }
-    schoolStatus.textContent = granted
+    const effectiveGranted = granted && (!permissions?.contains ||
+      Boolean(await Promise.resolve(permissions.contains({ origins: [originPattern] })).catch(() => false)));
+    schoolStatus.textContent = effectiveGranted
       ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
       : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
   } catch (error) {
     schoolStatus.textContent = error.message;
+  } finally {
+    dropShared();
   }
 });
 
