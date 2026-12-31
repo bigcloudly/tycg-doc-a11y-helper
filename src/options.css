@@ -1,7 +1,7 @@
 body {
   margin: 0;
-  background: #f3f6f4;
-  color: #18221d;
+  background: #FDF7F3;
+  color: #2B1B17;
   font-family: system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   line-height: 1.55;
 }
@@ -15,17 +15,17 @@ h1 {
   margin: 0 0 20px;
   font-size: 24px;
   font-weight: 800;
-  color: #1b6f45;
+  color: #C83E37;
 }
 
 form {
   display: grid;
   gap: 16px;
-  background: #ffffff;
-  border: 1px solid #d5e0da;
+  background: #FFFFFF;
+  border: 1px solid #F0D5C8;
   border-radius: 12px;
   padding: 22px;
-  box-shadow: 0 2px 10px rgba(18, 48, 32, .05);
+  box-shadow: 0 2px 10px rgba(74, 28, 20, .05);
 }
 
 label {
@@ -40,16 +40,16 @@ input:not([type]),
 form select {
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid #b4c6bc;
+  border: 1px solid #DFB6A3;
   border-radius: 8px;
   font: inherit;
-  background: #ffffff;
-  color: #18221d;
+  background: #FFFFFF;
+  color: #2B1B17;
 }
 
 .hint {
   margin: -6px 0 0;
-  color: #526159;
+  color: #6E5249;
   font-size: 13px;
   line-height: 1.6;
 }
@@ -64,9 +64,9 @@ fieldset {
   display: grid;
   gap: 8px;
   padding: 14px 16px;
-  border: 1px solid #d5e0da;
+  border: 1px solid #F0D5C8;
   border-radius: 10px;
-  background: #f7faf8;
+  background: #FFF8F3;
 }
 
 legend { font-weight: 800; padding: 0 6px; }
@@ -77,8 +77,8 @@ button {
   padding: 0 20px;
   border: 0;
   border-radius: 8px;
-  background: #1b6f45;
-  color: #fff;
+  background: #C83E37;
+  color: #FFFFFF;
   font: inherit;
   font-weight: 700;
   cursor: pointer;
@@ -86,27 +86,27 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: #145735;
+  background: #A82E28;
 }
 
 button:focus-visible,
 input:focus-visible {
-  outline: 3px solid #f0a800;
+  outline: 3px solid #1B6CA8;
   outline-offset: 2px;
 }
 
 output {
   min-height: 24px;
-  color: #1b6f45;
+  color: #C83E37;
   font-weight: 600;
 }
 
 #gmail-recipients { margin-top: 20px; overflow-wrap: anywhere; }
-#gmail-recipients h2 { margin: 0; font-size: 19px; color: #1b6f45; }
+#gmail-recipients h2 { margin: 0; font-size: 19px; color: #C83E37; }
 #gmail-recipients input[type="email"] {
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid #b4c6bc;
+  border: 1px solid #DFB6A3;
   border-radius: 8px;
   font: inherit;
 }
@@ -117,6 +117,6 @@ output {
   align-items: center;
   gap: 12px;
   padding: 8px 0;
-  border-top: 1px solid #d5e0da;
+  border-top: 1px solid #F0D5C8;
 }
 #gmail-list button { flex-shrink: 0; }

@@ -6,20 +6,20 @@
 <link rel="stylesheet" href="options.css">
 <style>
   :root {
-    --bg: #f3f6f4;
-    --surface: #ffffff;
-    --surface-soft: #f7faf8;
-    --border: #d5e0da;
-    --border-strong: #b4c6bc;
-    --primary: #1b6f45;
-    --primary-hover: #145735;
-    --primary-soft: #e7f4ed;
-    --text: #18221d;
-    --muted: #526159;
-    --warn-bg: #fff8eb;
-    --warn-border: #e9c987;
-    --warn-text: #7a4b00;
-    --focus: #f0a800;
+    --bg: #FDF7F3;
+    --surface: #FFFFFF;
+    --surface-soft: #FFF8F3;
+    --border: #F0D5C8;
+    --border-strong: #DFB6A3;
+    --primary: #C83E37;
+    --primary-hover: #A82E28;
+    --primary-soft: #FDECE4;
+    --text: #2B1B17;
+    --muted: #6E5249;
+    --warn-bg: #FFF7E6;
+    --warn-border: #E5B85C;
+    --warn-text: #7A4A00;
+    --focus: #1B6CA8;
   }
   * { box-sizing: border-box; }
   /* Button layouts set display, which would otherwise show hidden actions. */
@@ -56,7 +56,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 16px 18px;
-    box-shadow: 0 2px 8px rgba(18, 48, 32, .05);
+    box-shadow: 0 2px 8px rgba(74, 28, 20, .05);
     display: grid;
     gap: 12px;
   }
@@ -71,8 +71,8 @@
   }
   .status-banner {
     background: var(--primary-soft);
-    border: 1px solid #bcdbc9;
-    border-left: 4px solid var(--primary);
+    border: 1px solid #F0D5C8;
+    border-left: 4px solid #F25C54;
     border-radius: 10px;
     padding: 10px 14px;
     display: grid;
@@ -81,7 +81,7 @@
   #connection-status {
     display: block;
     white-space: pre-wrap;
-    color: #164c30;
+    color: #8C2520;
     font-size: 13.5px;
     font-weight: 600;
     min-height: 0;
@@ -144,7 +144,7 @@
     padding: 9px 12px;
     border: 1px solid var(--border-strong);
     border-radius: 8px;
-    background: #fff;
+    background: #FFFFFF;
     color: var(--text);
     transition: border-color .15s, box-shadow .15s;
   }
@@ -161,7 +161,7 @@
   }
   #source {
     min-height: 110px;
-    background: #f5f7f6;
+    background: #FFF8F3;
     font-family: Consolas, "Courier New", monospace;
     font-size: 13px;
   }
@@ -183,7 +183,7 @@
     border: 1px solid transparent;
     border-radius: 8px;
     background: var(--primary);
-    color: #fff;
+    color: #FFFFFF;
     font: inherit;
     font-size: 14px;
     font-weight: 700;
@@ -201,9 +201,9 @@
     cursor: wait;
   }
   button.btn-secondary {
-    background: #fff;
-    color: var(--primary);
-    border-color: #9ec4b0;
+    background: #FFFFFF;
+    color: #8C2520;
+    border-color: #E89F82;
   }
   button.btn-secondary:hover:not(:disabled) {
     background: var(--primary-soft);
@@ -213,7 +213,7 @@
     min-height: 48px;
     padding: 10px 22px;
     font-size: 15px;
-    box-shadow: 0 3px 10px rgba(27, 111, 69, .24);
+    box-shadow: 0 3px 10px rgba(74, 28, 20, .24);
     flex: 1 1 220px;
   }
   button.btn-secondary-lg {
@@ -234,9 +234,9 @@
     min-height: 42px;
     padding: 8px 16px;
     border-radius: 8px;
-    border: 1px solid #9ec4b0;
-    background: #fff;
-    color: var(--primary);
+    border: 1px solid #E89F82;
+    background: #FFFFFF;
+    color: #8C2520;
     font-size: 14px;
     font-weight: 700;
     text-decoration: none;
@@ -275,9 +275,9 @@
   .preset-chip {
     display: inline-flex;
     align-items: center;
-    border: 1px solid #9ec4b0;
+    border: 1px solid #E89F82;
     border-radius: 999px;
-    background: #fff;
+    background: #FFFFFF;
     overflow: hidden;
   }
   .preset-chip button {
@@ -286,7 +286,7 @@
     border: 0;
     border-radius: 0;
     background: transparent;
-    color: var(--primary);
+    color: #8C2520;
     font-size: 12.5px;
     font-weight: 600;
   }
@@ -296,7 +296,7 @@
     color: var(--muted);
     border-left: 1px solid var(--border);
   }
-  .preset-chip button.preset-del:hover:not(:disabled) { background: #fdecec; color: #a52424; }
+  .preset-chip button.preset-del:hover:not(:disabled) { background: #FDE8E8; color: #9E1C1C; }
   input[type="file"] {
     width: 100%;
     padding: 8px 10px;
@@ -317,7 +317,7 @@
     padding: 12px 14px;
     border: 1.5px solid var(--border-strong);
     border-radius: 10px;
-    background: #ffffff;
+    background: #FFFFFF;
     color: var(--text);
     font-size: 14px;
     line-height: 1.7;
@@ -325,7 +325,7 @@
   }
   .preview-box:focus {
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(27, 111, 69, .14);
+    box-shadow: 0 0 0 3px rgba(74, 28, 20, .14);
     outline: none;
   }
   .editor-toolbar {
@@ -417,7 +417,7 @@
     padding: 6px 11px;
     border: 1px solid var(--border-strong);
     border-radius: 999px;
-    background: #fff;
+    background: #FFFFFF;
     font-size: 13.5px;
     font-weight: 500;
     cursor: pointer;
@@ -425,12 +425,12 @@
   }
   fieldset label:hover {
     border-color: var(--primary);
-    background: #f2faf5;
+    background: #FADCD0;
   }
   fieldset label:has(input:checked) {
     background: var(--primary-soft);
     border-color: var(--primary);
-    color: #114d2e;
+    color: #8C2520;
     font-weight: 700;
   }
   input[type="checkbox"] {
@@ -451,8 +451,8 @@
     font-weight: 600;
   }
   .publish-card {
-    border-color: #b7d5c5;
-    box-shadow: 0 -4px 16px rgba(18, 52, 34, .14);
+    border-color: #F0D5C8;
+    box-shadow: 0 -4px 16px rgba(74, 28, 20, .14);
     position: sticky;
     bottom: 0;
     z-index: 5;
