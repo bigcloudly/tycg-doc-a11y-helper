@@ -50,6 +50,7 @@ function deferred() {
 }
 
 async function options(granted, initial, write) {
+  const stored = { announcementSite: site, announcementEntry: entry };
   const fields = new Map();
   const calls = [];
   const listeners = [];
@@ -65,13 +66,19 @@ async function options(granted, initial, write) {
     storage: {
       sync: { get: async defaults => defaults },
       local: {
-        get: async () => initial ?? { announcementSite: site, announcementEntry: entry },
+        get: async () => initial ?? { ...stored },
         set: async data => {
           calls.push(['set', { ...data }]);
+          Object.assign(stored, data);
           await write;
         }
       },
-      onChanged: { addListener: fn => listeners.push(fn) }
+      onChanged: { addListener: fn => listeners.push((changes, area) => {
+        if (area === 'local') {
+          for (const [key, change] of Object.entries(changes)) stored[key] = change.newValue;
+        }
+        fn(changes, area);
+      }) }
     },
     tabs: { create: async ({ url }) => calls.push(['tab', url]) },
     permissions: { request: async ({ origins }) => {
@@ -169,6 +176,20 @@ test('permission wait aborts save after external change', async () => {
   await saving;
   assert.deepEqual(h.calls, [['request', site + '*']]);
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
+});
+
+test('external update during pending set wins after submit', async () => {
+  const write = deferred();
+  const h = await options(true, undefined, write.promise);
+  const saving = h.submit();
+  await new Promise(setImmediate);
+  assert.equal(h.calls.at(-1)[0], 'set');
+  const next = 'https://other.example.org/';
+  h.listeners.forEach(fn => fn({ announcementSite: { newValue: next } }, 'local'));
+  write.resolve();
+  await saving;
+  assert.equal(h.input.value, next);
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址。');
 });
 
 test('edits during storage writes survive delayed onChanged', async () => {

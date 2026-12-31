@@ -77,11 +77,17 @@ schoolForm.addEventListener('submit', async event => {
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
     await chrome.storage.local.set(normalized);
+    const latest = await chrome.storage.local.get(Object.keys(schoolFields));
+    const conflicted = Object.keys(schoolFields).some(key => (latest[key] ?? '') !== normalized[key]);
     for (const [key, field] of Object.entries(schoolFields)) {
       if (schoolEditVersion[key] === savedVersions[key]) {
-        field.value = normalized[key];
+        field.value = latest[key] ?? '';
         schoolEdited.delete(key);
       }
+    }
+    if (conflicted) {
+      schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
+      return;
     }
     schoolStatus.textContent = granted
       ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
