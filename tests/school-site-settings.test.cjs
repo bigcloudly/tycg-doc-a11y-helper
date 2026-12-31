@@ -24,6 +24,7 @@ test('normalize school URLs and accept only same-origin creation pages', () => {
 });
 
 const invalidEntries = [
+  tadnews + '?x=1;nsn=123', entry + ';content_id=1',
   tadnews + '?nsn%00x=123', entry + '&content_id%00x=1',
   entry + '&op%00x=edit', entry + '&type%00x=other',
   tadnews + '?nsn%5B%5D=1', entry + '&content.id=1', entry + '&content%20id=1',
@@ -41,6 +42,15 @@ test('reject duplicate and case-variant query keys in both validators', () => {
     h.elements.get('entry').value = raw;
     assert.throws(() => vm.runInContext('announcementEntry()', h.context), /既有公告/);
   }
+});
+
+test('accept consecutive dots as separate underscores in both validators', () => {
+  const raw = entry + '&content..id=1';
+  assert.equal(helper.parseAnnouncementEntryUrl(site, raw).entry.href, raw);
+  const h = harness({}, false);
+  h.elements.get('site').value = site;
+  h.elements.get('entry').value = raw;
+  assert.doesNotThrow(() => vm.runInContext('announcementEntry()', h.context));
 });
 
 function deferred() {
