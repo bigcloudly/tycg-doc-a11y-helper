@@ -1,5 +1,4 @@
 # Large local runtimes & binaries (distribute via GitHub Releases instead)
-青溪版本機轉檔助手/
 converter/
 runtime/
 release/
@@ -26,10 +25,3 @@ online-manual/
 # Local virtual environments & secrets (NEVER commit)
 .venv/
 .env
-
-# Local internal dev & agent docs (keep local only)
-HANDOFF.md
-AGENTS.md
-.codexignore
-ROADMAP.md
-docs/release-setup.md
