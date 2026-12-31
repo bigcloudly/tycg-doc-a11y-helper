@@ -2,7 +2,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-專為桃園市各級學校行政人員設計的 Chrome／Edge 瀏覽器擴充功能（客製化版 **v0.2.0**），協助將桃園市公文系統（`odis.tycg.gov.tw`／`edms.tycg.gov.tw`）的公文快速轉為無障礙 HTML、進行本機離線影像文字辨識（OCR）、自動命名下載與合併 PDF，並免切換分頁直接發佈與同步更新至學校網站及建立 Google 行事曆提醒。
+專為桃園市各級學校行政人員設計的 Chrome／Edge 瀏覽器擴充功能（客製化版 **v0.2.1**），協助將桃園市公文系統（`odis.tycg.gov.tw`／`edms.tycg.gov.tw`）的公文快速轉為無障礙 HTML、進行本機離線影像文字辨識（OCR）、自動命名下載與合併 PDF，並免切換分頁直接發佈與同步更新至學校網站及建立 Google 行事曆提醒。
 
 > **隱私與資安承諾**：本擴充功能不設有開發者伺服器，開發者**不會蒐集、追蹤或販售**任何公文或個人資料。所有無障礙轉換、PDF 合併（`pdf-lib`）與離線 OCR（`Tesseract.js`）皆於本機瀏覽器內執行；僅在使用者主動點擊對應按鈕時，才將使用者確認的內容傳送至其指定的學校網站、Google 行事曆、Gmail 或 Monica。詳見 [隱私權政策](docs/privacy.html) 與 [第三方開源元件授權說明](src/vendor/THIRD-PARTY-LICENSES.txt)。
 
