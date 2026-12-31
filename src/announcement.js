@@ -8,6 +8,8 @@ let parentDraftReceived = false;
 let connectInFlight = null;
 let connectAbort = null;
 let schoolSettingsVersion = 0;
+let inspectRequestVersion = 0;
+let skipAutoApplyRemembered = false;
 let tabSelectionVersion = 0;
 const schoolFieldVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolChangedKeys = new Set();
@@ -131,7 +133,6 @@ function siteUrl() {
   const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error('請輸入 HTTPS 學校網址。');
   url.search = ''; url.hash = '';
-  if (!url.pathname.endsWith('/')) url.pathname += '/';
   return url;
 }
 async function hasPermission(url) {
@@ -618,19 +619,28 @@ function renderPresets() {
   });
   box.replaceChildren(...nodes);
 }
+function currentEntryKey() {
+  try { return announcementEntry().href; } catch { return ''; }
+}
 async function persistLastChoice() {
-  const origin = currentOriginKey();
-  if (!origin) return;
-  savedLastChoices = { ...savedLastChoices, [origin]: { tags: selected('tags'), groups: selected('groups') } };
+  const key = currentEntryKey() || currentOriginKey();
+  if (!key) return;
+  savedLastChoices = { ...savedLastChoices, [key]: { tags: selected('tags'), groups: selected('groups') } };
   await chrome.storage.local.set({ announcementLastChoices: savedLastChoices });
 }
 function applyRememberedChoiceIfEnabled() {
-  const origin = currentOriginKey();
-  if (!origin || !rememberChoices || !savedLastChoices[origin]) {
+  if (skipAutoApplyRemembered) {
+    skipAutoApplyRemembered = false;
     updateAudienceText();
     return false;
   }
-  const last = savedLastChoices[origin];
+  const entryKey = currentEntryKey();
+  const origin = currentOriginKey();
+  const last = (entryKey && savedLastChoices[entryKey]) || (origin && savedLastChoices[origin]);
+  if (!rememberChoices || !last) {
+    updateAudienceText();
+    return false;
+  }
   applySelectionValues(last.tags || [], last.groups || []);
   return true;
 }
@@ -949,10 +959,11 @@ async function collectSelectedAttachments() {
   return files;
 }
 async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion, signal) {
+  const requestVersion = ++inspectRequestVersion;
   if (settingsVersion !== schoolSettingsVersion) return false;
   inspected = null;
   const { parsed } = await fetchAnnouncementForm(entry, { signal });
-  if (settingsVersion !== schoolSettingsVersion) return false;
+  if (settingsVersion !== schoolSettingsVersion || requestVersion !== inspectRequestVersion) return false;
   renderChoices('tags', parsed.snapshot.tags);
   renderChoices('groups', parsed.snapshot.groups);
   const appliedLast = applyRememberedChoiceIfEnabled();
@@ -1058,12 +1069,13 @@ async function publishDirectly(entry, payload, attachments = [], unchanged = () 
   return { ok: true, url: resultUrl, editUrl, attachmentCount: attachments.length };
 }
 async function inspect(settingsVersion = schoolSettingsVersion) {
+  const requestVersion = ++inspectRequestVersion;
   if (settingsVersion !== schoolSettingsVersion) return false;
   inspected=null;
   const tabId = Number($('tab').value);
   const expectedSite = siteUrl();
   const expectedEntry = announcementEntry();
-  const isCurrent = () => settingsVersion === schoolSettingsVersion && Number($('tab').value) === tabId;
+  const isCurrent = () => settingsVersion === schoolSettingsVersion && requestVersion === inspectRequestVersion && Number($('tab').value) === tabId;
   const data = await run('inspect', {}, { tabId, expectedSite, expectedEntry, isCurrent });
   if (!data || !isCurrent()) return false;
   renderChoices('tags',data.tags); renderChoices('groups',data.groups);
@@ -1669,6 +1681,8 @@ function applySchoolSettings(data) {
   updateSchoolSettings(data);
   if (previousSite === savedAnnouncementSite && previousEntry === savedAnnouncementEntry) return;
   schoolSettingsVersion++;
+  inspectRequestVersion++;
+  if (previousEntry && previousEntry !== savedAnnouncementEntry) skipAutoApplyRemembered = true;
   connectAbort?.abort();
   connectAbort = null;
   connectInFlight = null;

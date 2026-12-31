@@ -10,7 +10,10 @@ const tadnews = site + 'modules/tadnews/post.php';
 const source = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
 
 test('normalize school URLs and accept only same-origin creation pages', () => {
-  assert.equal(helper.parseSchoolSiteUrl('school.example.org/a?q=1#b').href, site + 'a/');
+  assert.equal(helper.parseSchoolSiteUrl('school.example.org/a?q=1#b').href, site + 'a');
+  assert.equal(helper.parseSchoolSiteUrl('school.example.org').href, site);
+  assert.equal(helper.parseSchoolSiteUrl('school.example.org/index.php?q=1#b').href, site + 'index.php');
+  assert.equal(helper.parseSchoolSiteUrl('school.example.org/nss/p/index').href, site + 'nss/p/index');
   for (const raw of ['', 'http://school.example.org', 'https://u:p@school.example.org']) {
     assert.throws(() => helper.parseSchoolSiteUrl(raw));
   }
@@ -649,4 +652,58 @@ test('options fallback handles missing and negative replies', async () => {
   delete runtime.openOptionsPage;
   await h.elements.get('open-school-settings').click();
   assert.match(h.elements.get('status').textContent, /無法開啟設定頁/);
+});
+
+for (const path of ['index.php', 'nss/p/index']) {
+  test('login and save preserve ' + path, async () => {
+    const h = await options(true);
+    h.input.value = site + path;
+    h.news.value = entry;
+    await h.login();
+    await h.submit();
+    assert.deepEqual(h.calls[0], ['tab', site + path]);
+    assert.equal(h.calls.at(-1)[1].announcementSite, site + path);
+  });
+}
+
+test('manual inspection wins over a delayed background fetch', async () => {
+  const pending = deferred();
+  const h = harness({
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [{ id: 1, url: entry, status: 'complete' }]
+  });
+  await new Promise(setImmediate);
+  const run = code => vm.runInContext(code, h.context);
+  h.context.fetchAnnouncementForm = () => pending.promise;
+  const old = run('inspectViaFetch(announcementEntry())');
+  assert.ok(await run("$('tab').value = '1'; inspect()"));
+  const inspected = run('inspected');
+  const groups = h.elements.get('groups').children.slice();
+  assert.ok(groups.length);
+  pending.resolve({ tags: [], groups: [] });
+  assert.equal(await old, false);
+  assert.equal(run('inspected'), inspected);
+  assert.deepEqual(h.elements.get('groups').children, groups);
+});
+
+test('department switch skips legacy groups and saves under the new entry', async () => {
+  const first = entry + '&department_id=10';
+  const next = entry + '&department_id=20';
+  const h = harness({
+    permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: first },
+    tabs: [{ id: 1, url: next, status: 'complete' }],
+    fetchHandler: async () => { throw new Error('offline'); },
+    executeScript: () => [{ result: { tags: [], groups: [{ value: '19', label: 'Group', checked: false }] } }]
+  });
+  await new Promise(setImmediate);
+  const run = code => vm.runInContext(code, h.context);
+  run("rememberChoices = true; savedLastChoices = { [currentOriginKey()]: { groups: ['19'] } }");
+  h.context.chrome.changed({ announcementEntry: { newValue: next } }, 'local');
+  await run('connectInFlight');
+  assert.equal(run('inspected.entry'), next);
+  assert.equal(run("selected('groups').length"), 0);
+  run("applySelectionValues([], ['19'])");
+  await run('persistLastChoice()');
+  assert.equal(run('savedLastChoices[currentEntryKey()].groups[0]'), '19');
 });

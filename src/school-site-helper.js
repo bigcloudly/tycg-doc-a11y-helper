@@ -11,7 +11,6 @@ var SchoolSiteHelper = (() => {
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('請輸入 HTTPS 學校網址。');
     url.search = '';
     url.hash = '';
-    if (!url.pathname.endsWith('/')) url.pathname += '/';
     return url;
   }
 
