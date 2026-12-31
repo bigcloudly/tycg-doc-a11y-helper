@@ -161,7 +161,7 @@ function announcementEntry() {
     return values.length === 1 && values[0] === expected
       && keys.filter(key => phpKey(key) === name).length === 1;
   };
-  if (keys.some(key => ['content_id', 'nsn'].includes(phpKey(key)))) {
+  if (keys.some(key => key.includes('\0') || ['content_id', 'nsn'].includes(phpKey(key)))) {
     throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
   }
   const school = /\/modules\/school\/index\.php$/.test(entry.pathname)

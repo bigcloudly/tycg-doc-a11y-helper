@@ -21,12 +21,14 @@ const schoolStatus = document.getElementById('school-site-status');
 const schoolForm = document.getElementById('school-site-form');
 schoolForm.noValidate = true;
 const schoolEdited = new Set();
+const schoolEditVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
 let schoolStateVersion = 0;
 const schoolFields = { announcementSite: schoolSite, announcementEntry: schoolEntry };
 for (const [key, field] of Object.entries(schoolFields)) {
   field.addEventListener('input', () => {
     schoolEdited.add(key);
+    schoolEditVersion[key]++;
     schoolStateVersion++;
   });
 }
@@ -72,11 +74,14 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
       return;
     }
-    await chrome.storage.local.set({ announcementSite: site.href, announcementEntry: entry.href });
-    schoolEdited.clear();
-    if (submitVersion === schoolStateVersion) {
-      schoolSite.value = site.href;
-      schoolEntry.value = entry.href;
+    const normalized = { announcementSite: site.href, announcementEntry: entry.href };
+    const savedVersions = { ...schoolEditVersion };
+    await chrome.storage.local.set(normalized);
+    for (const [key, field] of Object.entries(schoolFields)) {
+      if (schoolEditVersion[key] === savedVersions[key]) {
+        field.value = normalized[key];
+        schoolEdited.delete(key);
+      }
     }
     schoolStatus.textContent = granted
       ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'

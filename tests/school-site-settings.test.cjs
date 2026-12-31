@@ -24,6 +24,8 @@ test('normalize school URLs and accept only same-origin creation pages', () => {
 });
 
 const invalidEntries = [
+  tadnews + '?nsn%00x=123', entry + '&content_id%00x=1',
+  entry + '&op%00x=edit', entry + '&type%00x=other',
   tadnews + '?nsn%5B%5D=1', entry + '&content.id=1', entry + '&content%20id=1',
   entry + '&op%5B%5D=edit', entry + '&type%5B%5D=other',
   tadnews + '?nsn=&nsn=123', entry + '&content_id=&content_id=123',
@@ -47,7 +49,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function options(granted, initial) {
+async function options(granted, initial, write) {
   const fields = new Map();
   const calls = [];
   const listeners = [];
@@ -64,7 +66,10 @@ async function options(granted, initial) {
       sync: { get: async defaults => defaults },
       local: {
         get: async () => initial ?? { announcementSite: site, announcementEntry: entry },
-        set: async data => calls.push(['set', { ...data }])
+        set: async data => {
+          calls.push(['set', { ...data }]);
+          await write;
+        }
       },
       onChanged: { addListener: fn => listeners.push(fn) }
     },
@@ -164,6 +169,28 @@ test('permission wait aborts save after external change', async () => {
   await saving;
   assert.deepEqual(h.calls, [['request', site + '*']]);
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
+});
+
+test('edits during storage writes survive delayed onChanged', async () => {
+  const write = deferred();
+  const h = await options(true, undefined, write.promise);
+  h.input.value = site.slice(0, -1);
+  h.input.input();
+  const saving = h.submit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls.at(-1)[0], 'set');
+  h.news.value = 'draft';
+  h.news.input();
+  write.resolve();
+  await saving;
+  assert.equal(h.news.value, 'draft');
+  assert.equal(h.input.value, site);
+  h.listeners.forEach(fn => fn({
+    announcementEntry: { newValue: entry },
+    announcementSite: { newValue: 'https://other.example.org/' }
+  }, 'local'));
+  assert.equal(h.news.value, 'draft');
+  assert.equal(h.input.value, 'https://other.example.org/');
 });
 
 function harness(options, realPage = true) {
