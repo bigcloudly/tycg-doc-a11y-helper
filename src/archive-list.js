@@ -25,6 +25,7 @@
   const review = element('div');
   review.className = 'qx-archive-review';
   const controls = new Map();
+  let firstArrow;
   let token;
   let busy = false;
   let remoteBusy = false;
@@ -46,7 +47,49 @@
     input.addEventListener('change', refresh);
     arrow.after(input);
     controls.set(item.id, input);
+    firstArrow ??= arrow;
   }
+
+  function createSelectAll(arrow) {
+    const headers = ['公文文號', '主旨', '決行日期', '結案方式', '決行長官'];
+    const header = Array.from(grid.rows ?? grid.querySelectorAll('tr')).find(row =>
+      headers.every(name => Array.from(row.cells).some(cell =>
+        (cell.innerText ?? cell.textContent ?? '').trim() === name)));
+    const cell = arrow.closest?.('td, th');
+    if (!header || !cell) return;
+
+    const source = cell.parentElement?.cells ?? arrow.closest('tr')?.cells;
+    const index = cell.cellIndex ?? Array.from(source ?? []).indexOf(cell);
+    if (index < 0) return;
+    let column = source ? Array.from(source).slice(0, index)
+      .reduce((sum, item) => sum + (item.colSpan || 1), 0) : index;
+    const headerCell = Array.from(header.cells).find(item => {
+      column -= item.colSpan || 1;
+      return column < 0;
+    });
+    if (!headerCell) return;
+
+    const icons = Array.from(headerCell.querySelectorAll('input[type="image"], img'));
+    const icon = icons.find(item => item.title?.includes('傳送至下一關') || item.alt?.includes('傳送至下一關')) ??
+      icons.find(item => /next/i.test(item.id) || /next/i.test(item.src)) ?? icons.at(-1);
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'qx-archive-check qx-archive-select-all';
+    checkbox.title = '全部勾選本頁可歸檔公文';
+    checkbox.setAttribute('aria-label', checkbox.title);
+    checkbox.addEventListener('click', event => event.stopPropagation());
+    checkbox.addEventListener('change', () => {
+      controls.forEach(input => {
+        if (!input.disabled) input.checked = checkbox.checked;
+      });
+      refresh();
+    });
+    if (icon) icon.after(checkbox);
+    else headerCell.append(checkbox);
+    return checkbox;
+  }
+
+  const selectAll = controls.size > 0 ? createSelectAll(firstArrow) : null;
 
   function selected() {
     return [...controls].filter(([, input]) => input.checked).map(([id]) => id);
@@ -54,7 +97,14 @@
 
   function refresh() {
     const locked = busy || remoteBusy || Boolean(token);
-    start.disabled = locked || !selected().length;
+    const count = selected().length;
+    const total = controls.size;
+    start.disabled = locked || !count;
+    if (selectAll) {
+      selectAll.disabled = locked || total === 0;
+      selectAll.checked = total > 0 && count === total;
+      selectAll.indeterminate = count > 0 && count < total;
+    }
     controls.forEach(input => { input.disabled = locked; });
     if (!locked) status.textContent = selected().length ? `已勾選 ${selected().length} 件` : '請勾選要核對的存查公文';
   }

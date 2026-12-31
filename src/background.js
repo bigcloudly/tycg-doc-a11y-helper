@@ -19,13 +19,22 @@ const moveAfterDownloads = new Map();
 const archivedDownloadJobs = new Set();
 const cleanupInProgress = new Set();
 
+function shouldOpenOptionsOnInstall(details, currentVersion) {
+  return details?.reason === "install" ||
+    (details?.reason === "update" && typeof currentVersion === "string" &&
+      currentVersion.length > 0 && details.previousVersion !== currentVersion);
+}
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
   const options = { ...DEFAULT_OPTIONS, ...existing };
-  if (details.reason === "update") {
+  if (details?.reason === "update") {
     options.askWhereToSave = false;
   }
   await chrome.storage.sync.set(options);
+  if (shouldOpenOptionsOnInstall(details, chrome.runtime.getManifest?.()?.version)) {
+    try { await chrome.runtime.openOptionsPage?.(); } catch {}
+  }
 });
 
 // Without a reply the page would wait forever and keep its buttons disabled.
