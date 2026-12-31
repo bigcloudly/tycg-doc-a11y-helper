@@ -1100,7 +1100,7 @@ async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettin
     } catch (firstError) {
       if (settingsVersion !== schoolSettingsVersion) return false;
       await sleep(400);
-      if (isCurrent && !isCurrent()) return false;
+      if (settingsVersion !== schoolSettingsVersion) return false;
       return await inspect(settingsVersion);
     }
   } catch (error) {
