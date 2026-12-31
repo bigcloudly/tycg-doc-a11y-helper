@@ -165,22 +165,23 @@ function Copy-Component([string]$Name) {
   Write-Host ("  {0}：100%（{1} 個檔案）" -f $Name, $files.Count)
 }
 
-function Test-HelperReady([string]$Root, [int]$Timeout) {
+function Get-VerifiedListeners([string]$Root) {
   $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.OwningProcess -gt 0 } | Select-Object -ExpandProperty OwningProcess -Unique)
-  if (!$listeners.Count) { return $false }
+    Select-Object -ExpandProperty OwningProcess -Unique)
+  if (!$listeners.Count) { return @() }
 
   $owned = @{}
   foreach ($helper in (Get-OwnedHelper $Root)) {
-    $owned[$helper.ProcessId] = $true
+    $owned[$helper.ProcessId] = $helper.CreationDate
   }
   $processes = @{}
   foreach ($process in (Get-CimInstance Win32_Process)) {
     $processes[$process.ProcessId] = $process
   }
-  foreach ($listener in $listeners) {
+  $verified = foreach ($listener in $listeners) {
     $current = $listener
-    while (!$owned.ContainsKey($current)) {
+    $p = $processes[$listener]
+    while (!$owned.ContainsKey($current) -or $owned[$current] -ne $processes[$current].CreationDate) {
       $child = $processes[$current]
       $parent = if ($child) { $processes[$child.ParentProcessId] }
       if (!$parent -or $parent.CreationDate -ge $child.CreationDate) {
@@ -188,14 +189,23 @@ function Test-HelperReady([string]$Root, [int]$Timeout) {
       }
       $current = $parent.ProcessId
     }
+    "$($p.ProcessId):$($p.CreationDate.Ticks)"
   }
+  return $verified | Sort-Object
+}
+
+function Test-HelperReady([string]$Root, [int]$Timeout) {
+  $before = @(Get-VerifiedListeners $Root)
+  if (!$before.Count) { return $false }
 
   try {
     $ping = Invoke-RestMethod "http://127.0.0.1:$Port/ping" -Method Post -TimeoutSec $Timeout
   } catch {
     return $false
   }
-  return $ping.ok -and $ping.status -eq 'ready'
+  if (!($ping.ok -and $ping.status -eq 'ready')) { return $false }
+  $after = @(Get-VerifiedListeners $Root)
+  return $after.Count -gt 0 -and ($before -join ',') -eq ($after -join ',')
 }
 
 function Start-Helper([string]$Root = $InstallRoot) {
