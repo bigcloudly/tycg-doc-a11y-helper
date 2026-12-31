@@ -65,14 +65,14 @@ const identity = { itemId: env.CWS_EXTENSION_ID, crxVersion: '1.2.3' };
 const pending = { ...identity, uploadState: 'IN_PROGRESS' };
 const done = { ...identity, uploadState: 'SUCCEEDED' };
 
-function submit(t, replies) {
+function submit(t, replies, overrides = {}) {
   const fetchImpl = t.mock.fn(async () => {
     const reply = replies.shift();
     return reply instanceof Response ? reply : Response.json(reply);
   });
   const zipPath = fixture(t);
   const result = publishZipToChromeWebStore({
-    zipPath, env: { ...env, CWS_RELEASE_DIR: path.dirname(zipPath) }, fetchImpl,
+    zipPath, env: { ...env, ...overrides, CWS_RELEASE_DIR: path.dirname(zipPath) }, fetchImpl,
     pollOptions: { maxAttempts: 2, sleep: async () => {} }
   });
   return { result, fetchImpl };
@@ -142,6 +142,23 @@ test('publish redacts credentials and identifiers on HTTP success', async t => {
     oauth.access_token, env.CWS_PUBLISHER_ID, env.CWS_EXTENSION_ID, 'Bearer xxx', 'ya29.foo', '1//bar'];
   const { result } = submit(t, [oauth, done, { error: { message: values.join('\n\0') } }]);
   await assert.rejects(result, { message: 'Publish failed: ' + values.map(() => '[REDACTED]').join(' ') });
+});
+
+test('publish omits unknown statuses and statuses matching the client secret', async t => {
+  for (const [status, secret] of [
+    ['CUSTOM_STATUS', 'private-secret'],
+    ['PRIVATE_SECRET', 'PRIVATE_SECRET'],
+    ['INTERNAL', 'INTERNAL']
+  ]) {
+    const { result } = submit(t, [oauth, done, { error: { status } }], { CWS_CLIENT_SECRET: secret });
+    await assert.rejects(result, { message: 'Publish failed' });
+  }
+});
+
+test('publish merges Bearer and overlapping credential matches', async t => {
+  const error = { message: 'Bearer abc def' };
+  const { result } = submit(t, [oauth, done, { error }], { CWS_CLIENT_SECRET: 'abc def' });
+  await assert.rejects(result, { message: 'Publish failed: [REDACTED]' });
 });
 
 test('OAuth reports only allowed codes', async t => {

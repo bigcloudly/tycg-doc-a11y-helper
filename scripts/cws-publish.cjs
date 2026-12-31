@@ -69,13 +69,39 @@ function formatApiError(label, response, data, secrets) {
     if (['invalid_grant', 'invalid_client', 'invalid_request', 'unauthorized_client',
       'unsupported_grant_type', 'invalid_scope'].includes(error)) parts.push(error);
   } else if (error && typeof error === 'object') {
-    if (typeof error.status === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.status))
+    const allowedStatuses = [
+      'INVALID_ARGUMENT', 'FAILED_PRECONDITION', 'OUT_OF_RANGE', 'UNAUTHENTICATED',
+      'PERMISSION_DENIED', 'NOT_FOUND', 'ABORTED', 'ALREADY_EXISTS', 'RESOURCE_EXHAUSTED',
+      'CANCELLED', 'DATA_LOSS', 'UNKNOWN', 'INTERNAL', 'UNAVAILABLE', 'DEADLINE_EXCEEDED',
+      'UNIMPLEMENTED'
+    ];
+    const credentials = new Set(secrets.filter(Boolean));
+    if (allowedStatuses.includes(error.status) && !credentials.has(error.status))
       parts.push(error.status);
     if (typeof error.message === 'string') {
-      const literals = secrets.filter(Boolean).sort((a, b) => b.length - a.length)
-        .map(value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      const pattern = new RegExp([String.raw`[Bb][Ee][Aa][Rr][Ee][Rr]\s+\S+|(?:ya29\.|1//)\S+`, ...literals].join('|'), 'g');
-      const message = error.message.replace(pattern, '[REDACTED]')
+      const original = error.message;
+      const ranges = [];
+      for (const value of credentials) {
+        let start = original.indexOf(value);
+        while (start !== -1) {
+          ranges.push([start, start + value.length]);
+          start = original.indexOf(value, start + 1);
+        }
+      }
+      const tokens = /[Bb][Ee][Aa][Rr][Ee][Rr]\s+\S+|(?:ya29\.|1\/\/)\S+/g;
+      for (const match of original.matchAll(tokens)) {
+        ranges.push([match.index, match.index + match[0].length]);
+      }
+      ranges.sort((a, b) => a[0] - b[0]);
+      let redacted = '';
+      let end = -1;
+      for (const [start, stop] of ranges) {
+        if (start > end) {
+          redacted += original.slice(Math.max(0, end), start) + '[REDACTED]';
+        }
+        end = Math.max(end, stop);
+      }
+      const message = (redacted + original.slice(Math.max(0, end)))
         .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').trim();
       if (message) parts.push(Array.from(message).slice(0, 200).join(''));
     }
