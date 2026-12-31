@@ -119,7 +119,7 @@ var GmailHelper = (() => {
   async function attachmentTitle(file, draft, options = {}) {
     if (!canIdentifyTitle(file.name)) return '';
     const extractor = typeof module !== 'undefined' && module.exports
-      ? require('./attachment-title.js') : QingxiAttachmentTitle;
+      ? require('./attachment-title.js') : GuangmingAttachmentTitle;
     if (isImageAttachment(file.name)) {
       if (typeof options.recognizeImage === 'function') {
         try {

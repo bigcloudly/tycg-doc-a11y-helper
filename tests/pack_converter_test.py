@@ -38,6 +38,26 @@ class ConverterTests(unittest.TestCase):
             data = self.source.read_bytes()
             self.source.write_bytes(data.replace(b"runtime/evil", b"runtime\\evil"))
 
+    def test_source_directory_priority(self):
+        legacy = self.root / "青溪版本機轉檔助手" / "legacy.zip"
+        legacy.parent.mkdir()
+        legacy.write_bytes(self.source.read_bytes())
+        self.assertEqual(pack.find_source_zip(self.root), legacy)
+
+        current = self.root / "本機轉檔助手來源" / "current.zip"
+        current.parent.mkdir()
+        with self.assertRaises(ValueError):
+            pack.find_source_zip(self.root)
+        current.write_bytes(self.source.read_bytes())
+        self.assertEqual(pack.find_source_zip(self.root), current)
+
+    def test_protected_source_paths(self):
+        for folder in (pack.SOURCE_DIR, pack.LEGACY_SOURCE_DIR):
+            with self.subTest(folder=folder):
+                output = self.root / folder / "nested" / "output.zip"
+                with self.assertRaisesRegex(ValueError, "Protected source path"):
+                    pack.build_converter_zip(self.root, self.source, output)
+
     def test_package(self):
         for prefix in ("Qingxi-Converter-0.10.48/", ""):
             with self.subTest(prefix=prefix):

@@ -93,7 +93,7 @@ function isCompleteMonicaHtml(text) {
       if (!result.ok) armed = false;
     } catch (error) {
       status.textContent = /context invalidated/i.test(error.message)
-        ? '公文助手已更新，請先複製 Monica 的回覆，再重新整理此頁。' : error.message;
+        ? '公文小助手已更新，請先複製 Monica 的回覆，再重新整理此頁。' : error.message;
       armed = false;
     }
     finally { pending = false; back.disabled = returned; }

@@ -1,6 +1,6 @@
 ﻿param(
   [ValidateSet('Install','Start','Restart','Uninstall')][string]$Action = 'Install',
-  [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'QingxiDocumentHelper'),
+  [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'GuangmingDocumentHelper'),
   [int]$Port = 17630
 )
 $ErrorActionPreference = 'Stop'
@@ -12,12 +12,12 @@ trap {
 }
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 $sourceRoot = Split-Path $PSScriptRoot -Parent
-$marker = Join-Path $InstallRoot '.qingxi-install'
-$startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'QingxiDocumentHelper.lnk'
-$menuRoot = Join-Path ([Environment]::GetFolderPath('Programs')) '公文助手'
+$marker = Join-Path $InstallRoot '.guangming-install'
+$startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'GuangmingDocumentHelper.lnk'
+$menuRoot = Join-Path ([Environment]::GetFolderPath('Programs')) '公文小助手'
 
-function Stop-OwnedHelper {
-  $scriptPath = Join-Path $InstallRoot 'helper\start-helper.ps1'
+function Stop-OwnedHelper([string]$Root = $InstallRoot) {
+  $scriptPath = Join-Path $Root 'helper\start-helper.ps1'
   $scriptArgument = '(?:^|\s)(?:"{0}"|{0})(?=\s|$)' -f [regex]::Escape($scriptPath)
   $currentSession = (Get-Process -Id $PID).SessionId
   $ownedProcesses = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
@@ -29,6 +29,25 @@ function Stop-OwnedHelper {
     Stop-Process -InputObject $running -ErrorAction Stop
     $running.WaitForExit(5000) | Out-Null
   }
+}
+
+function Test-InstallMarker([string]$Path, [string]$Expected) {
+  if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+  $content = Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue
+  return $null -ne $content -and $content.Trim() -ceq $Expected
+}
+
+function Remove-LegacyInstall {
+  $legacyRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'QingxiDocumentHelper'))
+  if ($legacyRoot.TrimEnd('\') -eq $InstallRoot.TrimEnd('\')) { return }
+  Stop-OwnedHelper $legacyRoot
+  $legacyMarker = Join-Path $legacyRoot '.qingxi-install'
+  if (!(Test-InstallMarker $legacyMarker 'QingxiDocumentHelper')) { return }
+  $legacyStartup = Join-Path ([Environment]::GetFolderPath('Startup')) 'QingxiDocumentHelper.lnk'
+  $legacyMenu = Join-Path ([Environment]::GetFolderPath('Programs')) '公文助手'
+  Remove-Item -LiteralPath $legacyStartup -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $legacyMenu -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $legacyRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Copy-Component([string]$Name) {
@@ -84,9 +103,10 @@ if ($Action -eq 'Start') { Start-Helper; Write-Host '本機轉檔助手已啟動
 if ($Action -eq 'Restart') { Stop-OwnedHelper; Start-Helper; Write-Host '本機轉檔助手已重新啟動。' -ForegroundColor Green; exit 0 }
 if ($Action -eq 'Uninstall') {
   Stop-OwnedHelper
+  Remove-LegacyInstall
   Remove-Item -LiteralPath $startupLink -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $menuRoot -Recurse -Force -ErrorAction SilentlyContinue
-  if (Test-Path -LiteralPath $marker -PathType Leaf) {
+  if (Test-InstallMarker $marker 'GuangmingDocumentHelper') {
     Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
   }
   Write-Host '已移除本機轉檔助手（商店版瀏覽器外掛不受影響）。' -ForegroundColor Green
@@ -102,8 +122,9 @@ foreach ($req in @('helper\start-helper.ps1','helper\attachment-title.py','helpe
 
 Write-Host '[2/4] 關閉舊版助手並複製轉檔元件（約需 20–40 秒）' -ForegroundColor Cyan
 Stop-OwnedHelper
+Remove-LegacyInstall
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
-'QingxiDocumentHelper' | Set-Content -LiteralPath $marker -Encoding ASCII
+'GuangmingDocumentHelper' | Set-Content -LiteralPath $marker -Encoding ASCII
 foreach ($part in @('helper','installer','runtime','converter')) {
   Copy-Component $part
 }

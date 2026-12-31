@@ -283,8 +283,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     registerGmailDraft(message, sender).then(sendResponse, replyFailed(sendResponse));
     return true;
   }
-  if (message?.type === 'CHECK_QINGXI_VERSION') {
-    checkQingxiVersion().then(sendResponse, replyFailed(sendResponse));
+  if (message?.type === 'CHECK_GUANGMING_VERSION') {
+    checkGuangmingVersion().then(sendResponse, replyFailed(sendResponse));
     return true;
   }
   if(message?.type==='FILL_ANNOUNCEMENT_PROPOSAL') {
@@ -611,7 +611,7 @@ async function helperPing() {
     });
     return await response.json();
   } catch (error) {
-    return { ok: false, error: "本機助手未連線。請從 Windows 開始功能表開啟「公文助手 → 啟動助手」；仍無法連線時，執行安裝包的「修復.cmd」。首次使用請先執行「安裝.cmd」" };
+    return { ok: false, error: "本機助手未連線。請從 Windows 開始功能表開啟「公文小助手 → 啟動轉檔助手」；仍無法連線時，請重新執行「安裝本機轉檔助手.cmd」。" };
   }
 }
 

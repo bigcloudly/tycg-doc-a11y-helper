@@ -61,7 +61,7 @@ def convert(source, executable):
         status(lines + ['轉檔失敗：缺少轉檔元件，請使用完整安裝包修復。'])
         return
     try:
-        with tempfile.TemporaryDirectory(prefix='qingxi-convert-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='guangming-convert-') as tmp:
             profile = Path(tmp) / 'profile'
             (profile / 'user').mkdir(parents=True)
             (profile / 'user/registrymodifications.xcu').write_text(

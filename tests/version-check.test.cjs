@@ -1,19 +1,19 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
-  sanitizeReleaseUrl, readQingxiVersion, checkQingxiVersion, resetVersionCheckCache
+  RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareGuangmingVersions, parseReleaseTag,
+  sanitizeReleaseUrl, readGuangmingVersion, checkGuangmingVersion, resetVersionCheckCache
 } = require('../src/version-check.js');
 
 const installed = '0.1.0';
 const url = RELEASES_PAGE + '/tag/v0.2.0';
 
 test('compare versions', () => {
-  assert.equal(compareQingxiVersions(installed, '0.2.0'), -1);
-  assert.equal(compareQingxiVersions(installed, installed), 0);
-  assert.equal(compareQingxiVersions('0.1', installed), 0);
-  assert.equal(compareQingxiVersions('0.10.48', installed), 1);
-  assert.equal(compareQingxiVersions('1.0.0', '0.99.99'), 1);
+  assert.equal(compareGuangmingVersions(installed, '0.2.0'), -1);
+  assert.equal(compareGuangmingVersions(installed, installed), 0);
+  assert.equal(compareGuangmingVersions('0.1', installed), 0);
+  assert.equal(compareGuangmingVersions('0.10.48', installed), 1);
+  assert.equal(compareGuangmingVersions('1.0.0', '0.99.99'), 1);
 });
 
 test('parse stable tags', () => {
@@ -50,14 +50,14 @@ test('release checks and cache', async t => {
   const unavailable = { installed, unavailable: true, url: RELEASES_PAGE };
   const fetch = t.mock.fn(async () => Response.json(release));
   global.fetch = fetch;
-  assert.deepEqual(await checkQingxiVersion(), newer);
-  assert.deepEqual(await checkQingxiVersion(), newer);
+  assert.deepEqual(await checkGuangmingVersion(), newer);
+  assert.deepEqual(await checkGuangmingVersion(), newer);
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal(fetch.mock.calls[0].arguments[0], LATEST_RELEASE_API);
 
   for (const [tag_name, comparison] of [[installed, 0], ['0.0.9', -1]]) {
     global.fetch = async () => Response.json({ ...release, tag_name });
-    assert.deepEqual(await readQingxiVersion(), {
+    assert.deepEqual(await readGuangmingVersion(), {
       installed, latest: tag_name, comparison, available: false,
       url: RELEASES_PAGE + '/tag/' + tag_name
     });
@@ -69,27 +69,27 @@ test('release checks and cache', async t => {
     return Response.json({ private: false });
   };
   resetVersionCheckCache();
-  assert.deepEqual(await checkQingxiVersion(), {
+  assert.deepEqual(await checkGuangmingVersion(), {
     installed, available: false, noRelease: true, url: RELEASES_PAGE
   });
 
   for (const repoResponse of [missingRelease(), Response.json({ private: true })]) {
     global.fetch = async api => api === REPO_API ? repoResponse : missingRelease();
     resetVersionCheckCache();
-    assert.deepEqual(await checkQingxiVersion(), unavailable);
+    assert.deepEqual(await checkGuangmingVersion(), unavailable);
   }
 
   for (const invalid of [{ draft: true }, { prerelease: true }, { tag_name: 'bad' }]) {
     global.fetch = async () => Response.json({ ...release, ...invalid });
     resetVersionCheckCache();
-    assert.deepEqual(await checkQingxiVersion(), unavailable);
+    assert.deepEqual(await checkGuangmingVersion(), unavailable);
   }
   global.fetch = async () => new Response(null, { status: 500 });
   resetVersionCheckCache();
-  assert.deepEqual(await checkQingxiVersion(), unavailable);
+  assert.deepEqual(await checkGuangmingVersion(), unavailable);
   global.fetch = async () => { throw new Error('offline'); };
   resetVersionCheckCache();
-  assert.deepEqual(await checkQingxiVersion(), unavailable);
+  assert.deepEqual(await checkGuangmingVersion(), unavailable);
 });
 
 test('popup displays release status and rejects unsafe links', async () => {
@@ -105,7 +105,7 @@ test('popup displays release status and rejects unsafe links', async () => {
     const download = { href: 'original' };
     await require('node:vm').runInNewContext(source, {
       document: { getElementById: id => ({
-        'qingxi-version': status, 'qingxi-download': download
+        'guangming-version': status, 'guangming-download': download
       })[id] },
       chrome: { runtime: {
         getManifest: () => ({ version: installed }),

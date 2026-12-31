@@ -59,7 +59,7 @@ function Invoke-LocalOcr {
   if (!(Test-Path -LiteralPath $ocrScript)) {
     return @{ ok = $false; error = '找不到 ocr-image.ps1' }
   }
-  $tmpJson = Join-Path ([System.IO.Path]::GetTempPath()) ("qingxi_ocr_out_" + [guid]::NewGuid().ToString('N') + ".json")
+  $tmpJson = Join-Path ([System.IO.Path]::GetTempPath()) ("guangming_ocr_out_" + [guid]::NewGuid().ToString('N') + ".json")
   try {
     $raw = & powershell -NoProfile -ExecutionPolicy Bypass -File $ocrScript -Path $Path -MaxPages $MaxPages -OutJson $tmpJson 2>&1 | Out-String
     if (Test-Path -LiteralPath $tmpJson -PathType Leaf) {
@@ -245,12 +245,12 @@ function Test-ExpectedFile {
 
 # The modal picker runs on a separate STA thread. A ticket lets the browser poll
 # without keeping a fetch open while the user chooses a folder.
-if (-not ("QingxiFolderPickerWindows" -as [type])) {
+if (-not ("GuangmingFolderPickerWindows" -as [type])) {
   Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-public static class QingxiFolderPickerWindows {
+public static class GuangmingFolderPickerWindows {
     private delegate bool WindowCallback(IntPtr window, IntPtr context);
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
@@ -332,8 +332,8 @@ while ($listener.IsListening) {
   }
   if ($folderJob) {
     if ([DateTime]::UtcNow -ge $folderJob.Deadline) {
-      [void][QingxiFolderPickerWindows]::ActivatePicker($folderJob.Shared.ThreadId, $true, [IntPtr]::Zero, $false)
-    } elseif ($folderJob.Shared.BringForward -and [QingxiFolderPickerWindows]::ActivatePicker($folderJob.Shared.ThreadId, $false, $folderJob.SourceWindow, !$folderJob.Positioned)) {
+      [void][GuangmingFolderPickerWindows]::ActivatePicker($folderJob.Shared.ThreadId, $true, [IntPtr]::Zero, $false)
+    } elseif ($folderJob.Shared.BringForward -and [GuangmingFolderPickerWindows]::ActivatePicker($folderJob.Shared.ThreadId, $false, $folderJob.SourceWindow, !$folderJob.Positioned)) {
       $folderJob.Shared.BringForward = $false
       $folderJob.Positioned = $true
     }
@@ -376,7 +376,7 @@ while ($listener.IsListening) {
           $folderResults.Remove($expired)
         }
         $shared = [hashtable]::Synchronized(@{ BringForward = $true; ThreadId = [uint32]0 })
-        $sourceWindow = [QingxiFolderPickerWindows]::GetForegroundWindow()
+        $sourceWindow = [GuangmingFolderPickerWindows]::GetForegroundWindow()
         $ticket = [Guid]::NewGuid().ToString("N")
         $pickerRunspace = [runspacefactory]::CreateRunspace()
         $pickerRunspace.ApartmentState = "STA"
@@ -391,7 +391,7 @@ while ($listener.IsListening) {
             Add-Type -AssemblyName System.Windows.Forms
             $owner = [Windows.Forms.Form]::new()
             $dialog = [Windows.Forms.FolderBrowserDialog]::new()
-            $Shared.ThreadId = [QingxiFolderPickerWindows]::GetCurrentThreadId()
+            $Shared.ThreadId = [GuangmingFolderPickerWindows]::GetCurrentThreadId()
             $deadline = [DateTime]::UtcNow.Add($Lifetime)
             try {
               $owner.ShowInTaskbar = $false
@@ -654,7 +654,7 @@ while ($listener.IsListening) {
             $safeName = Safe-FileName ([string]($data.filename))
             $ext = [System.IO.Path]::GetExtension($safeName)
             if (!$ext) { $ext = ".png" }
-            $tempPath = Join-Path ([System.IO.Path]::GetTempPath()) ("qingxi_ocr_" + [guid]::NewGuid().ToString('N') + $ext)
+            $tempPath = Join-Path ([System.IO.Path]::GetTempPath()) ("guangming_ocr_" + [guid]::NewGuid().ToString('N') + $ext)
             [System.IO.File]::WriteAllBytes($tempPath, [System.Convert]::FromBase64String([string]$data.base64))
             $targetPath = $tempPath
           } elseif ($data.folder -and $data.filename) {

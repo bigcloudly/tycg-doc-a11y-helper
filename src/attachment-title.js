@@ -627,5 +627,5 @@
     buildRenamedAttachmentFilename
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.QingxiAttachmentTitle = api;
+  else root.GuangmingAttachmentTitle = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

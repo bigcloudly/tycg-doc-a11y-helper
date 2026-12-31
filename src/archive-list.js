@@ -18,8 +18,8 @@
 
   const panel = element('section');
   panel.className = 'qx-archive';
-  panel.title = `公文助手 v${chrome.runtime.getManifest().version}`;
-  panel.setAttribute('aria-label', '公文助手批次歸檔');
+  panel.title = `公文小助手 v${chrome.runtime.getManifest().version}`;
+  panel.setAttribute('aria-label', '公文小助手批次歸檔');
   const status = element('span');
   status.setAttribute('role', 'status');
   const review = element('div');
@@ -208,8 +208,8 @@
         }
         if (saved?.error) throw new Error(saved.error);
         throw new Error(attempt.code + ' ' + (action === 'REVIEW'
-          ? '公文助手未收到背景回覆。請重新整理「決行公文」頁後再核對。'
-          : '公文助手未收到背景回覆。請先核對公文是否已送出，再重新整理「決行公文」頁。'));
+          ? '公文小助手未收到背景回覆。請重新整理「決行公文」頁後再核對。'
+          : '公文小助手未收到背景回覆。請先核對公文是否已送出，再重新整理「決行公文」頁。'));
       }
       if (result.error) throw new Error(result.error);
       if (action === 'CANCEL') {

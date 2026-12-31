@@ -45,7 +45,7 @@
     "matches": ["https://edms.tycg.gov.tw/*", "https://odis.tycg.gov.tw/*"]
   }],
   "background": {
-    "service_worker": "src/worker-0.10.49.js"
+    "service_worker": "src/background.js"
   },
   "content_scripts": [
     {

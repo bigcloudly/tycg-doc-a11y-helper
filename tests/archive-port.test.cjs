@@ -26,7 +26,7 @@ for (const channel of ['msedge', 'chromium']) {
       const worker = previous.serviceWorkers()[0] || await previous.waitForEvent('serviceworker',{timeout:8000});
       assert.equal(await worker.evaluate(() => chrome.runtime.getManifest().version),'0.10.23');
     } finally { await previous.close(); }
-    assert.equal(manifest.background.service_worker, 'src/worker-' + manifest.version + '.js');
+    assert.equal(manifest.background.service_worker, 'src/background.js');
     // Copied by hand: fs.cpSync ended Node without any output here.
     for (const name of fs.readdirSync(path.join(source,'src'),{recursive:true})) {
       const from = path.join(source,'src',name), to = path.join(ext,'src',name);

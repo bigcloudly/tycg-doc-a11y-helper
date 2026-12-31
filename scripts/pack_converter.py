@@ -17,7 +17,8 @@ else:
     from pack_extension import _read_regular_file, _reject_link
 
 
-SOURCE_DIR = "青溪版本機轉檔助手"
+SOURCE_DIR = "本機轉檔助手來源"
+LEGACY_SOURCE_DIR = "青溪版本機轉檔助手"
 MAX_FILE = 512 * 1024**2
 MAX_TOTAL = 4 * 1024**3
 REQUIRED = {"converter/program/soffice.exe", "runtime/python.exe"}
@@ -47,6 +48,8 @@ def _checked_path(path):
 def find_source_zip(root_dir, source_zip=None):
     if source_zip is None:
         folder = _checked_path(Path(root_dir) / SOURCE_DIR)
+        if not folder.exists():
+            folder = _checked_path(Path(root_dir) / LEGACY_SOURCE_DIR)
         matches = list(folder.glob("*.zip"))
         if len(matches) != 1:
             raise ValueError(f"{folder} 找到 {len(matches)} 個 ZIP，請用 --source-zip 指定來源")
@@ -151,7 +154,9 @@ def _outputs(root, source, version, output_path):
         raise ValueError("Output path must end with .zip")
     checksum = _checked_path(output.with_name(output.name + ".sha256"))
     for path in (output, checksum):
-        if path == source or path.is_relative_to(root / SOURCE_DIR):
+        if path == source or any(
+            path.is_relative_to(root / folder) for folder in (SOURCE_DIR, LEGACY_SOURCE_DIR)
+        ):
             raise ValueError(f"Protected source path: {path}")
         if path.exists() and (not path.is_file() or path.stat().st_nlink > 1):
             raise ValueError(f"Unsafe output: {path}")

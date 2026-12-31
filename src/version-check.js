@@ -4,7 +4,7 @@ const LATEST_RELEASE_API = REPO_API + '/releases/latest';
 let versionCheck;
 let versionCheckUntil = 0;
 
-function compareQingxiVersions(left, right) {
+function compareGuangmingVersions(left, right) {
   const a = left.split('.').map(Number);
   const b = right.split('.').map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -43,7 +43,7 @@ function releaseFetchOptions() {
   };
 }
 
-async function readQingxiVersion() {
+async function readGuangmingVersion() {
   const response = await fetch(LATEST_RELEASE_API, releaseFetchOptions());
   const installed = chrome.runtime.getManifest().version;
   if (response.status === 404) {
@@ -63,14 +63,14 @@ async function readQingxiVersion() {
   const latest = parseReleaseTag(data?.tag_name);
   if (data?.draft || data?.prerelease || !latest) throw new Error('無效的正式版本');
   const url = sanitizeReleaseUrl(RELEASES_PAGE + '/tag/' + data.tag_name);
-  const comparison = compareQingxiVersions(latest, installed);
+  const comparison = compareGuangmingVersions(latest, installed);
   return { installed, latest, comparison, available: comparison > 0, url };
 }
 
-function checkQingxiVersion() {
+function checkGuangmingVersion() {
   if (!versionCheck || Date.now() >= versionCheckUntil) {
     versionCheckUntil = Date.now() + 60 * 60 * 1000;
-    versionCheck = readQingxiVersion().catch(() => {
+    versionCheck = readGuangmingVersion().catch(() => {
       versionCheckUntil = Date.now() + 60 * 1000;
       return { installed: chrome.runtime.getManifest().version, url: RELEASES_PAGE, unavailable: true };
     });
@@ -80,8 +80,8 @@ function checkQingxiVersion() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareQingxiVersions, parseReleaseTag,
-    sanitizeReleaseUrl, readQingxiVersion, checkQingxiVersion,
+    RELEASES_PAGE, REPO_API, LATEST_RELEASE_API, compareGuangmingVersions, parseReleaseTag,
+    sanitizeReleaseUrl, readGuangmingVersion, checkGuangmingVersion,
     resetVersionCheckCache: () => {
       versionCheck = undefined;
       versionCheckUntil = 0;

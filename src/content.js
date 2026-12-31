@@ -1,7 +1,7 @@
 const PANEL_ID = "tycg-accessibility-panel";
 const STATUS_ID = "tycg-accessibility-status";
 const EXTENSION_VERSION = typeof chrome !== "undefined" ? (chrome.runtime?.getManifest?.()?.version || "0.1.0") : "0.1.0";
-const STALE_PAGE_TEXT = "公文助手已更新，這個頁面仍在使用舊版。請先儲存尚未存檔的便簽，再按 F5 重新整理頁面。";
+const STALE_PAGE_TEXT = "公文小助手已更新，這個頁面仍在使用舊版。請先儲存尚未存檔的便簽，再按 F5 重新整理頁面。";
 const LOADED_EXTENSION_ID = typeof chrome === "undefined" ? undefined : chrome.runtime?.id;
 const DEFAULT_PROPOSAL_PHRASES = ['校內公告後文存。','公告周知後文存。','轉知所屬教師參酌辦理。','請相關處室依權責辦理。','依來文說明辦理。','擬予備查。','陳核後文存。'];
 let selectedDirectoryHandle = null;
@@ -37,7 +37,7 @@ function init() {
   panel.id = PANEL_ID;
   panel.innerHTML = `
     <details class="tycg-a11y-panel-details" open>
-    <summary>公文助手 <span class="tycg-a11y-version">v${EXTENSION_VERSION} · 收合／展開</span></summary>
+    <summary>公文小助手 <span class="tycg-a11y-version">v${EXTENSION_VERSION} · 收合／展開</span></summary>
     <p id="tycg-a11y-update" hidden><a target="_blank" rel="noopener noreferrer"></a></p>
     <div class="tycg-a11y-panel-body">
     <details id="tycg-folder-section" open>
@@ -120,7 +120,7 @@ function init() {
   });
   panel.querySelector('#tycg-a11y-panel-options').addEventListener('click', async () => {
     const result = await sendMessage({ type: 'OPEN_PANEL_OPTIONS' }).catch(() => null);
-    if (!result?.ok) setStatus('請從公文助手的擴充功能選單開啟設定。');
+    if (!result?.ok) setStatus('請從公文小助手的擴充功能選單開啟設定。');
   });
   rootFolderReady = restoreRootFolder();
   loadProposalPhrases();
@@ -141,7 +141,7 @@ function init() {
   document
     .getElementById("tycg-a11y-monica")
     .addEventListener("click", openMonicaChatWithDocument);
-  sendMessage({type:'CHECK_QINGXI_VERSION'}).then(result => {
+  sendMessage({type:'CHECK_GUANGMING_VERSION'}).then(result => {
     if (!result?.available || !(typeof result.url === 'string' && /^https:\/\/github\.com\/bigcloudly\/tycg-doc-a11y-helper\/releases(?:\/tag\/v?\d{1,5}(?:\.\d{1,5}){1,3})?$/.test(result.url))) return;
     const notice = document.getElementById('tycg-a11y-update');
     const link = notice?.querySelector('a');
@@ -431,21 +431,33 @@ function syncFolderSummary(path, collapse = false) {
   if (section && collapse && path) section.open = false;
 }
 
-const IDB_NAME = "qingxi-doc-helper-db";
+const IDB_NAME = "guangming-doc-helper-db";
+const LEGACY_IDB_NAME = "qingxi-doc-helper-db";
 const IDB_STORE = "handles";
 const IDB_ROOT_KEY = "archiveRootHandle";
 
-function openHandleDb() {
+function openHandleDb(name = IDB_NAME) {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
+      const req = name === IDB_NAME ? indexedDB.open(name, 1) : indexedDB.open(name);
       req.onupgradeneeded = () => {
+        if (name === LEGACY_IDB_NAME) {
+          req.transaction.abort();
+          return;
+        }
         if (!req.result.objectStoreNames.contains(IDB_STORE)) {
           req.result.createObjectStore(IDB_STORE);
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.close();
+          resolve(null);
+          return;
+        }
+        resolve(req.result);
+      };
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -459,6 +471,7 @@ async function saveDirectoryHandleToIdb(handle) {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readwrite");
+      db.close();
       tx.objectStore(IDB_STORE).put(handle, IDB_ROOT_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -469,11 +482,21 @@ async function saveDirectoryHandleToIdb(handle) {
 }
 
 async function loadDirectoryHandleFromIdb() {
-  const db = await openHandleDb();
+  const current = await readDirectoryHandleFromIdb(IDB_NAME);
+  if (current) return current;
+
+  const handle = await readDirectoryHandleFromIdb(LEGACY_IDB_NAME);
+  if (handle) await saveDirectoryHandleToIdb(handle);
+  return handle;
+}
+
+async function readDirectoryHandleFromIdb(name) {
+  const db = await openHandleDb(name);
   if (!db) return null;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
+      db.close();
       const req = tx.objectStore(IDB_STORE).get(IDB_ROOT_KEY);
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
@@ -484,11 +507,17 @@ async function loadDirectoryHandleFromIdb() {
 }
 
 async function clearDirectoryHandleFromIdb() {
-  const db = await openHandleDb();
+  await clearDirectoryHandleInDb(LEGACY_IDB_NAME);
+  await clearDirectoryHandleInDb(IDB_NAME);
+}
+
+async function clearDirectoryHandleInDb(name) {
+  const db = await openHandleDb(name);
   if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readwrite");
+      db.close();
       tx.objectStore(IDB_STORE).delete(IDB_ROOT_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -2425,11 +2454,11 @@ async function writeBlobToSelectedDirectory(filename, blob, options = {}) {
 
   try {
     let targetName = filename;
-    if (!options?.skipRename && typeof QingxiAttachmentTitle !== 'undefined' && !/本文原檔|公假\.pdf$|無障礙\.html$/i.test(filename)) {
+    if (!options?.skipRename && typeof GuangmingAttachmentTitle !== 'undefined' && !/本文原檔|公假\.pdf$|無障礙\.html$/i.test(filename)) {
       try {
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        const extracted = await QingxiAttachmentTitle.extractAttachmentTitleFromBytes(bytes, filename);
-        if (extracted) targetName = QingxiAttachmentTitle.buildRenamedAttachmentFilename(filename, extracted);
+        const extracted = await GuangmingAttachmentTitle.extractAttachmentTitleFromBytes(bytes, filename);
+        if (extracted) targetName = GuangmingAttachmentTitle.buildRenamedAttachmentFilename(filename, extracted);
       } catch {}
     }
     const directory = activeArchiveDirectoryHandle || selectedDirectoryHandle;

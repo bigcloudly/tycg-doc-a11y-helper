@@ -1,9 +1,9 @@
-const versionStatus = document.getElementById('qingxi-version');
+const versionStatus = document.getElementById('guangming-version');
 const installedVersion = chrome.runtime.getManifest().version;
-chrome.runtime.sendMessage({type: 'CHECK_QINGXI_VERSION'}).then(result => {
+chrome.runtime.sendMessage({type: 'CHECK_GUANGMING_VERSION'}).then(result => {
   if (!result || result.unavailable) throw new Error('版本檢查暫時無法使用');
   if (typeof result.url === 'string' && /^https:\/\/github\.com\/bigcloudly\/tycg-doc-a11y-helper\/releases(?:\/tag\/v?\d{1,5}(?:\.\d{1,5}){1,3})?$/.test(result.url)) {
-    document.getElementById('qingxi-download').href = result.url;
+    document.getElementById('guangming-download').href = result.url;
   }
   if (result.noRelease) {
     versionStatus.textContent = `已安裝 v${installedVersion}，GitHub 尚未發佈正式版本。`;
