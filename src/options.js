@@ -96,6 +96,11 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
       return;
     }
+    const editedDuringSave = Object.keys(schoolFields).some(key => schoolEditVersion[key] !== savedVersions[key]);
+    if (editedDuringSave) {
+      schoolStatus.textContent = '已儲存先前的網址，目前修改尚未儲存，請確認後再按一次儲存。';
+      return;
+    }
     schoolStatus.textContent = granted
       ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
       : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';

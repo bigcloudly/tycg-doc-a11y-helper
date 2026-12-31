@@ -1108,10 +1108,21 @@ async function openBackgroundTabAndInspect(entry, settingsVersion = schoolSettin
     throw error;
   }
 }
-function reconnectSchool() {
-  if (savedAnnouncementSite && savedAnnouncementEntry) {
-    connectAndInspect({ autoOpen: false, requestPermission: false }).catch(() => {});
-  }
+function reconnectSchool(version = schoolSettingsVersion) {
+  if (!savedAnnouncementSite || !savedAnnouncementEntry) return;
+  connectAndInspect({ autoOpen: false, requestPermission: false })
+    .then(connected => {
+      if (version !== schoolSettingsVersion) return;
+      if (!connected) {
+        if ($('school-settings')) $('school-settings').open = true;
+        report('學校網站設定已更新，尚未授權網站權限，請按「讀取標籤／群組（不開分頁）」授權並讀取。');
+      }
+    })
+    .catch(error => {
+      if (version !== schoolSettingsVersion) return;
+      if ($('school-settings')) $('school-settings').open = true;
+      report(`背景自動連線未完成：${error.message}`);
+    });
 }
 function finishSchoolConnection(task, controller) {
   if (connectInFlight === task) connectInFlight = null;
@@ -1618,7 +1629,12 @@ function applySchoolSettings(data) {
   if ($('post-publish-actions')) $('post-publish-actions').hidden = true;
   updateSummary();
   renderPresets();
-  reconnectSchool();
+  if (!savedAnnouncementSite || !savedAnnouncementEntry) {
+    report('尚未完整設定學校網站連線，請先前往「面板與系統設定」完成設定。');
+    return;
+  }
+  report('學校網站設定已更新，正在重新連線讀取標籤／群組…');
+  reconnectSchool(schoolSettingsVersion);
 }
 
 chrome.storage.local.get(['announcementSite','announcementEntry','announcementDraft','announcementRemember','announcementLastChoices','announcementPresets']).then(async data=>{

@@ -234,6 +234,7 @@ test('edits during storage writes survive delayed onChanged', async () => {
   h.news.input();
   write.resolve();
   await saving;
+  assert.match(h.status.textContent, /已儲存先前的網址，目前修改尚未儲存/);
   assert.equal(h.news.value, 'draft');
   assert.equal(h.input.value, site);
   h.listeners.forEach(fn => fn({
@@ -314,6 +315,33 @@ test('late announcement settings read preserves change events', async () => {
   read.resolve({ announcementSite: site, announcementEntry: entry });
   await new Promise(setImmediate);
   assert.equal(vm.runInContext('announcementEntry().href', h.context), tadnews);
+});
+
+test('school switch replaces old status and ignores expired connection errors', async () => {
+  const h = harness({ storage: { announcementSite: site, announcementEntry: entry } });
+  await new Promise(setImmediate);
+  const status = h.elements.get('status');
+  const change = url => h.context.chrome.changed({
+    announcementSite: { newValue: url },
+    announcementEntry: { newValue: url && entry.replace(site, url) }
+  }, 'local');
+  status.textContent = '舊站讀取成功';
+  change('');
+  assert.match(status.textContent, /^尚未完整設定/);
+  change('https://other.example.org/');
+  await new Promise(setImmediate);
+  assert.match(status.textContent, /尚未授權/);
+
+  const old = deferred();
+  h.context.connectAndInspect = () => old.promise;
+  change(site);
+  assert.match(status.textContent, /正在重新連線/);
+  h.context.connectAndInspect = async () => { throw new Error('讀取失敗'); };
+  change('https://new.example.org/');
+  await new Promise(setImmediate);
+  old.resolve(false);
+  await new Promise(setImmediate);
+  assert.equal(status.textContent, '背景自動連線未完成：讀取失敗');
 });
 
 test('school switch clears old choices immediately and cancels pending publish', async () => {
