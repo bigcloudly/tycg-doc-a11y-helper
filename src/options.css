@@ -40,7 +40,7 @@ input:not([type]),
 form select {
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid #DFB6A3;
+  border: 1px solid #A66B55;
   border-radius: 8px;
   font: inherit;
   background: #FFFFFF;
@@ -106,7 +106,7 @@ output {
 #gmail-recipients input[type="email"] {
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid #DFB6A3;
+  border: 1px solid #A66B55;
   border-radius: 8px;
   font: inherit;
 }

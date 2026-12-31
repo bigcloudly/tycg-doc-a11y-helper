@@ -79,11 +79,11 @@
   padding: 8px 6px;
   font-size: 12.5px;
   white-space: nowrap;
-  background: linear-gradient(180deg, #CF423A 0%, #B4322B 100%);
+  background: linear-gradient(180deg, #C83E37 0%, #A82E28 100%);
   box-shadow: 0 2px 6px rgba(200, 62, 55, .26);
 }
 #tycg-accessibility-panel .tycg-a11y-main-actions button:hover:not(:disabled) {
-  background: linear-gradient(180deg, #B8352E 0%, #9A2822 100%);
+  background: linear-gradient(180deg, #B2332C 0%, #8E231D 100%);
 }
 #tycg-accessibility-panel #tycg-a11y-folder,
 #tycg-accessibility-panel #tycg-a11y-apply-path,
@@ -212,6 +212,9 @@
   outline: 3px solid #1B6CA8;
   outline-offset: 2px;
 }
+#tycg-accessibility-panel #tycg-folder-section > summary:focus-visible {
+  outline-offset: -3px;
+}
 #tycg-accessibility-panel .tycg-a11y-path-help {
   font-size: 11.5px;
   line-height: 1.45;
@@ -235,7 +238,7 @@
   box-sizing: border-box;
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid #DFB6A3;
+  border: 1px solid #A66B55;
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
@@ -251,7 +254,7 @@
   box-sizing: border-box;
   width: 100%;
   padding: 6px 10px;
-  border: 1px solid #DFB6A3;
+  border: 1px solid #A66B55;
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
@@ -336,7 +339,7 @@
 #tycg-html-dialog textarea {
   display: block; box-sizing: border-box; width: 100%; height: 48vh;
   margin: 8px 0 16px; padding: 12px; resize: vertical;
-  background: #FFF8F3; color: #2B1B17; border: 1px solid #DFB6A3; border-radius: 8px;
+  background: #FFF8F3; color: #2B1B17; border: 1px solid #A66B55; border-radius: 8px;
   font: 13.5px/1.6 Consolas, monospace; white-space: pre-wrap;
 }
 #tycg-html-dialog button {
@@ -467,7 +470,7 @@
 #tycg-calendar-dialog .row label { margin: 4px 0; min-width: 0; }
 #tycg-calendar-dialog input, #tycg-calendar-dialog textarea {
   box-sizing: border-box; width: 100%; font: inherit; font-weight: 400; min-width: 0; padding: 8px 10px;
-  background: #FFFFFF; color: #2B1B17; border: 1px solid #DFB6A3; border-radius: 8px;
+  background: #FFFFFF; color: #2B1B17; border: 1px solid #A66B55; border-radius: 8px;
 }
 #tycg-calendar-dialog textarea { resize: vertical; }
 #tycg-calendar-dialog input[type="radio"], #tycg-calendar-dialog input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: #C83E37; }
