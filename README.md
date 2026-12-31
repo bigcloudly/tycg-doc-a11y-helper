@@ -52,15 +52,6 @@
 
 ---
 
-## 專案結構
-- `manifest.json`：Manifest V3 擴充功能設定
-- `src/`：浮動面板、背景 Service Worker、免切頁公告模組、純 JS 附檔命名模組、簽辦／歸檔／行事曆邏輯，以及離線 `src/vendor/`（`pdf-lib`、`Tesseract.js` 與第三方授權聲明）
-- `icons/`：擴充功能圖示（16／48／128 px）
-- `helper/`：選配本機離線轉檔、Windows OCR 與標題辨識腳本（PowerShell + Python）
-- `installer/`：選配本機轉檔助手與更新包安裝腳本
-- `tests/`：自動化單元與整合測試
-- `docs/`：隱私權政策與去識別化操作教學截圖
-
 ## 授權條款
 本專案以 **GNU General Public License v3.0 (GPL-3.0)** 釋出，詳見 [LICENSE](LICENSE)。第三方開源元件授權說明請見 [src/vendor/THIRD-PARTY-LICENSES.txt](src/vendor/THIRD-PARTY-LICENSES.txt)。
 
