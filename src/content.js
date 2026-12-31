@@ -474,19 +474,20 @@ function openHandleDb(name = IDB_NAME) {
 
 async function updateDirectoryHandleInDb(name, handle) {
   const db = await openHandleDb(name);
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
     let tx;
     try {
       tx = db.transaction(IDB_STORE, "readwrite");
-      tx.oncomplete = tx.onerror = tx.onabort = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = tx.onabort = () => resolve(false);
       const store = tx.objectStore(IDB_STORE);
       if (handle) store.put(handle, IDB_ROOT_KEY);
       else store.delete(IDB_ROOT_KEY);
       if (name === IDB_NAME) store.put(true, IDB_MIGRATED_KEY);
     } catch {
       if (tx) tx.abort();
-      resolve();
+      resolve(false);
     } finally {
       db.close();
     }
@@ -498,7 +499,7 @@ async function saveDirectoryHandleToIdb(handle) {
 }
 
 async function clearDirectoryHandleFromIdb() {
-  await updateDirectoryHandleInDb(IDB_NAME, null);
+  if (!(await updateDirectoryHandleInDb(IDB_NAME, null))) return;
   await updateDirectoryHandleInDb(LEGACY_IDB_NAME, null);
 }
 

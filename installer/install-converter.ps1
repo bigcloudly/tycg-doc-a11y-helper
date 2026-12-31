@@ -18,19 +18,46 @@ $menuRoot = Join-Path ([Environment]::GetFolderPath('Programs')) '公文小助�
 
 $legacyRoot = Join-Path $env:LOCALAPPDATA 'QingxiDocumentHelper'
 
-function Test-IsReparsePoint([string]$Path) {
-  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-  return $null -ne $item -and [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+function Test-HasReparsePointInPath([string]$Path) {
+  $current = [IO.Path]::GetFullPath($Path)
+  $paths = New-Object 'System.Collections.Generic.Stack[string]'
+  while ($current) {
+    $paths.Push($current)
+    $current = [IO.Path]::GetDirectoryName($current)
+  }
+  foreach ($entry in $paths) {
+    try {
+      $item = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+    } catch [Management.Automation.ItemNotFoundException] { return $false }
+  }
+  return $false
 }
 
-function Stop-OwnedHelper([string]$Root = $InstallRoot, [ref]$Stopped) {
+function Test-TreeHasReparsePoint([string]$Root) {
+  if (!(Test-Path -LiteralPath $Root -PathType Container)) { return $false }
+  foreach ($item in (Get-ChildItem -LiteralPath $Root -Recurse -Force)) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+  }
+  return $false
+}
+
+function Get-OwnedHelper([string]$Root) {
   $scriptPath = Join-Path $Root 'helper\start-helper.ps1'
   $scriptArgument = '(?:^|\s)(?:"{0}"|{0})(?=\s|$)' -f [regex]::Escape($scriptPath)
   $currentSession = (Get-Process -Id $PID).SessionId
   $ownedProcesses = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
     $_.SessionId -eq $currentSession -and $_.CommandLine -match $scriptArgument
   }
-  foreach ($process in $ownedProcesses) {
+  return $ownedProcesses
+}
+
+function Test-OwnedHelperRunning([string]$Root) {
+  return [bool](Get-OwnedHelper $Root)
+}
+
+function Stop-OwnedHelper([string]$Root = $InstallRoot, [ref]$Stopped) {
+  foreach ($process in (Get-OwnedHelper $Root)) {
     $running = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
     if (!$running) { continue }
     Stop-Process -InputObject $running -ErrorAction Stop
@@ -40,38 +67,74 @@ function Stop-OwnedHelper([string]$Root = $InstallRoot, [ref]$Stopped) {
 }
 
 function Test-InstallMarker([string]$Path, [string]$Expected) {
-  if ((Test-IsReparsePoint $Path) -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+  if ((Test-HasReparsePointInPath $Path) -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
   $content = Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue
   return $null -ne $content -and $content.Trim() -ceq $Expected
 }
 
 function Test-LegacyInstall {
-  if ($legacyRoot.TrimEnd('\') -eq $InstallRoot.TrimEnd('\') -or (Test-IsReparsePoint $legacyRoot)) { return $false }
+  if ($legacyRoot.TrimEnd('\') -eq $InstallRoot.TrimEnd('\') -or (Test-HasReparsePointInPath $legacyRoot)) { return $false }
   return Test-InstallMarker (Join-Path $legacyRoot '.qingxi-install') 'QingxiDocumentHelper'
 }
 
-function Remove-Shortcut([string]$Path) {
-  if (Test-IsReparsePoint $Path) { Write-Warning "略過重新分析點：$Path"; return }
-  if (Test-Path -LiteralPath $Path -PathType Leaf) { Remove-Item -LiteralPath $Path -Force }
+function Test-OwnedShortcut([string]$ShortcutPath, [string]$OwnerRoot) {
+  if (Test-HasReparsePointInPath $ShortcutPath) { return $false }
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $arguments = $shell.CreateShortcut($ShortcutPath).Arguments
+    $scripts = @('installer\install-converter.ps1')
+    if ($OwnerRoot -eq $legacyRoot) { $scripts += @('installer\manage.ps1','manage.ps1') }
+    foreach ($script in $scripts) {
+      $target = [regex]::Escape((Join-Path $OwnerRoot $script))
+      if ($arguments -match ('(?:^|\s)-File\s+(?:"{0}"|{0})(?=\s|$)' -f $target)) { return $true }
+    }
+  } catch {}
+  return $false
 }
 
-function Remove-Menu([string]$Path) {
-  if (Test-IsReparsePoint $Path) { Write-Warning "略過重新分析點：$Path"; return }
+function Remove-Shortcut([string]$Path, [string]$OwnerRoot = $InstallRoot) {
+  if (Test-HasReparsePointInPath $Path) { Write-Warning "略過重新分析點：$Path"; return }
+  if (!(Test-Path -LiteralPath $Path)) { return }
+  if (!(Test-OwnedShortcut $Path $OwnerRoot)) { Write-Warning "保留非本安裝器捷徑：$Path"; return }
+  Remove-Item -LiteralPath $Path -Force
+}
+
+function Remove-Menu([string]$Path, [string]$OwnerRoot = $InstallRoot) {
+  if (Test-HasReparsePointInPath $Path) { Write-Warning "略過重新分析點：$Path"; return }
   if (!(Test-Path -LiteralPath $Path -PathType Container)) { return }
   foreach ($name in @('啟動轉檔助手.lnk','重新啟動轉檔助手.lnk','移除本機轉檔助手.lnk','啟動助手.lnk','重新啟動助手.lnk','移除助手.lnk')) {
-    Remove-Shortcut (Join-Path $Path $name)
+    Remove-Shortcut (Join-Path $Path $name) $OwnerRoot
   }
-  if (!(Get-ChildItem -LiteralPath $Path -Force) -and !(Test-IsReparsePoint $Path)) {
+  if (!(Get-ChildItem -LiteralPath $Path -Force) -and !(Test-HasReparsePointInPath $Path)) {
     [IO.Directory]::Delete($Path, $false)
+  }
+}
+
+function Remove-Components([string]$Root, [string]$MarkerPath, [string]$Expected) {
+  if (!(Test-InstallMarker $MarkerPath $Expected)) { return }
+  foreach ($name in @('helper','installer','runtime','converter')) {
+    $path = Join-Path $Root $name
+    if ((Test-HasReparsePointInPath $path) -or (Test-TreeHasReparsePoint $path)) {
+      Write-Warning "略過含重新分析點的元件：$path"
+      continue
+    }
+    if (Test-Path -LiteralPath $path -PathType Container) {
+      Remove-Item -LiteralPath $path -Recurse -Force
+    }
+  }
+  if (!(Test-InstallMarker $MarkerPath $Expected)) { return }
+  Remove-Item -LiteralPath $MarkerPath -Force
+  if (!(Test-HasReparsePointInPath $Root) -and !(Get-ChildItem -LiteralPath $Root -Force)) {
+    [IO.Directory]::Delete($Root, $false)
   }
 }
 
 function Remove-LegacyInstall {
   if (!(Test-LegacyInstall)) { return }
   try {
-    Remove-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'QingxiDocumentHelper.lnk')
-    Remove-Menu (Join-Path ([Environment]::GetFolderPath('Programs')) '公文助手')
-    if (Test-LegacyInstall) { Remove-Item -LiteralPath $legacyRoot -Recurse -Force }
+    Remove-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'QingxiDocumentHelper.lnk') $legacyRoot
+    Remove-Menu (Join-Path ([Environment]::GetFolderPath('Programs')) '公文助手') $legacyRoot
+    Remove-Components $legacyRoot (Join-Path $legacyRoot '.qingxi-install') 'QingxiDocumentHelper'
   } catch {
     Write-Warning "舊版清理失敗：$($_.Exception.Message)"
   }
@@ -80,6 +143,11 @@ function Remove-LegacyInstall {
 function Copy-Component([string]$Name) {
   $componentRoot = Join-Path $sourceRoot $Name
   $componentDest = Join-Path $InstallRoot $Name
+  foreach ($path in @($componentRoot, $componentDest)) {
+    if ((Test-HasReparsePointInPath $path) -or (Test-TreeHasReparsePoint $path)) {
+      throw "元件含重新分析點：$path"
+    }
+  }
   New-Item -ItemType Directory -Path $componentDest -Force | Out-Null
   $files = @(Get-ChildItem -LiteralPath $componentRoot -File -Recurse -Force)
   $lastReport = [DateTime]::MinValue
@@ -97,28 +165,36 @@ function Copy-Component([string]$Name) {
   Write-Host ("  {0}：100%（{1} 個檔案）" -f $Name, $files.Count)
 }
 
+function Test-HelperReady([string]$Root, [int]$Timeout) {
+  try {
+    $ping = Invoke-RestMethod "http://127.0.0.1:$Port/ping" -Method Post -TimeoutSec $Timeout
+  } catch {
+    if (!$_.Exception.Response) { return $false }
+    $ping = $null
+  }
+  if (!(Test-OwnedHelperRunning $Root)) { throw "埠號 $Port 已被其他程式佔用。" }
+  return $ping.ok -and $ping.status -eq 'ready'
+}
+
 function Start-Helper([string]$Root = $InstallRoot) {
+  if (Test-HelperReady $Root 2) { return }
   $python = Join-Path $Root 'runtime\python.exe'
   & $python -c 'import pypdf'
   if ($LASTEXITCODE -ne 0) { throw 'PDF 元件缺失，請確認 ZIP 已完整解壓縮後重新安裝。' }
-  try {
-    $ping = Invoke-RestMethod "http://127.0.0.1:$Port/ping" -Method Post -TimeoutSec 2
-    if ($ping.ok -and $ping.status -eq 'ready') { return }
-  } catch {}
   Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f (Join-Path $Root 'helper\start-helper.ps1')),'-Port', $Port)
   for ($attempt = 0; $attempt -lt 24; $attempt++) {
     Start-Sleep -Milliseconds 250
-    try {
-      $ping = Invoke-RestMethod "http://127.0.0.1:$Port/ping" -Method Post -TimeoutSec 1
-      if ($ping.ok -and $ping.status -eq 'ready') { return }
-    } catch {}
+    if (Test-HelperReady $Root 1) { return }
   }
   throw '本機轉檔助手啟動失敗，請查看 helper\helper.log。'
 }
 
 function New-Shortcut($Path, $Mode) {
-  if (Test-IsReparsePoint $Path) { throw "無法覆寫重新分析點：$Path" }
+  if (Test-HasReparsePointInPath $Path) { throw "無法覆寫重新分析點：$Path" }
   $shell = New-Object -ComObject WScript.Shell
+  if ((Test-Path -LiteralPath $Path) -and !(Test-OwnedShortcut $Path $InstallRoot)) {
+    throw "捷徑名稱衝突，拒絕覆寫：$Path"
+  }
   $link = $shell.CreateShortcut($Path)
   $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
   $link.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $InstallRoot 'installer\install-converter.ps1') + '" -Action ' + $Mode
@@ -130,7 +206,10 @@ function New-Shortcut($Path, $Mode) {
 if ($Action -eq 'Start') { Start-Helper; Write-Host '本機轉檔助手已啟動。' -ForegroundColor Green; exit 0 }
 if ($Action -eq 'Restart') { Stop-OwnedHelper; Start-Helper; Write-Host '本機轉檔助手已重新啟動。' -ForegroundColor Green; exit 0 }
 if ($Action -eq 'Uninstall') {
-  if (Test-IsReparsePoint $InstallRoot) { throw "無法移除重新分析點：$InstallRoot" }
+  if (!(Test-InstallMarker $marker 'GuangmingDocumentHelper')) {
+    Write-Warning '安裝標記無效，已停止解除安裝。'
+    exit 1
+  }
   Stop-OwnedHelper
   if (Test-LegacyInstall) {
     Stop-OwnedHelper $legacyRoot
@@ -138,9 +217,7 @@ if ($Action -eq 'Uninstall') {
   }
   Remove-Shortcut $startupLink
   Remove-Menu $menuRoot
-  if (!(Test-IsReparsePoint $InstallRoot) -and (Test-InstallMarker $marker 'GuangmingDocumentHelper')) {
-    Remove-Item -LiteralPath $InstallRoot -Recurse -Force
-  }
+  Remove-Components $InstallRoot $marker 'GuangmingDocumentHelper'
   Write-Host '已移除本機轉檔助手（商店版瀏覽器外掛不受影響）。' -ForegroundColor Green
   exit 0
 }
@@ -152,7 +229,7 @@ foreach ($req in @('helper\start-helper.ps1','helper\attachment-title.py','helpe
   }
 }
 
-if ((Test-IsReparsePoint $InstallRoot) -or (Test-IsReparsePoint $marker) -or (Test-IsReparsePoint $menuRoot)) {
+if ((Test-HasReparsePointInPath $InstallRoot) -or (Test-HasReparsePointInPath $marker) -or (Test-HasReparsePointInPath $menuRoot)) {
   throw '安裝目錄、標記或開始功能表為重新分析點，已停止安裝。'
 }
 if ((Test-Path -LiteralPath $InstallRoot -PathType Container) -and
@@ -186,6 +263,7 @@ try {
 } catch {
   if ($legacyStopped) {
     try {
+      Stop-OwnedHelper $InstallRoot
       if (Test-LegacyInstall) { Start-Helper $legacyRoot }
     } catch {
       Write-Warning "舊版重新啟動失敗：$($_.Exception.Message)"
