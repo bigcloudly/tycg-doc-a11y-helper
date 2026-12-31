@@ -108,7 +108,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function options(granted, initial, write, permissions = {}, readBack) {
+async function options(granted, initial, write, permissions = {}, readBack, navigator) {
   const stored = { announcementSite: site, announcementEntry: entry };
   const fields = new Map();
   const calls = [];
@@ -146,7 +146,7 @@ async function options(granted, initial, write, permissions = {}, readBack) {
     } }
   };
   const context = vm.createContext({
-    chrome, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
+    chrome, navigator, URL, encodeURIComponent, document: { getElementById: get, querySelectorAll: () => [] },
     GmailHelper: require('../src/gmail-helper.js')
   });
   for (const file of ['school-site-helper.js', 'options.js']) {
@@ -834,4 +834,64 @@ test('tab change during background load keeps the tab open', async () => {
   wait.resolve();
   assert.equal(await pending, false);
   assert.equal(h.removedTabs.length, 0);
+});
+
+test('stale tab query and fetch preserve manual inspection', async () => {
+  const h = harness({ permissionGranted: true,
+    storage: { announcementSite: site, announcementEntry: entry },
+    tabs: [1, 2].map(id => ({ id, url: entry, status: 'complete' })),
+    fetchHandler: async () => { throw new Error('offline'); }
+  });
+  await new Promise(setImmediate);
+  const run = code => vm.runInContext(code, h.context);
+  const query = deferred();
+  const started = deferred();
+  h.context.querySchoolTabs = () => {
+    started.resolve();
+    return query.promise;
+  };
+  const version = run('tabSelectionVersion');
+  const old = run('connectAndInspect()');
+  await started.promise;
+  const tab = h.elements.get('tab');
+  tab.value = '2';
+  await tab.dispatch('change');
+  const sequence = run('inspectRequestVersion');
+  query.resolve([]);
+  assert.equal(await old, false);
+  assert.equal(await run('inspectViaFetch(announcementEntry(), schoolSettingsVersion, undefined, ' + version + ')'), false);
+  assert.equal(run('inspectRequestVersion'), sequence);
+  assert.equal(run('inspected.tabId'), 2);
+});
+
+test('late initial read cannot restore removed legacy groups', async () => {
+  const read = deferred();
+  const h = harness({ initial: read.promise });
+  h.context.chrome.changed({
+    announcementEntry: { newValue: tadnews },
+    announcementLastChoices: { newValue: {} }
+  }, 'local');
+  read.resolve({ announcementSite: site, announcementEntry: entry,
+    announcementLastChoices: { [new URL(site).origin]: { groups: ['19'] } } });
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext('Object.keys(savedLastChoices).length', h.context), 0);
+  assert.equal(vm.runInContext('applyRememberedChoiceIfEnabled()', h.context), false);
+});
+
+test('locked save preserves draft when another page writes before notification', async () => {
+  const current = { announcementSite: site, announcementEntry: entry };
+  const navigator = { locks: { request(name, save) {
+    assert.equal(name, 'schoolSiteSettings');
+    current.announcementEntry = tadnews;
+    return save();
+  } } };
+  const h = await options(true, current, undefined, {}, undefined, navigator);
+  h.input.value = site;
+  h.input.input();
+  await h.submit();
+  assert.deepEqual(h.calls.map(([action]) => action), ['request']);
+  assert.equal(current.announcementEntry, tadnews);
+  assert.equal(h.news.value, tadnews);
+  assert.equal(h.input.value, site);
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
 });

@@ -27,6 +27,7 @@ const pendingSelfEcho = { announcementSite: null, announcementEntry: null };
 const schoolSyncVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolSynced = new Set();
 let schoolStateVersion = 0;
+const schoolBaseline = { announcementSite: null, announcementEntry: null };
 const schoolFields = { announcementSite: schoolSite, announcementEntry: schoolEntry };
 for (const [key, field] of Object.entries(schoolFields)) {
   field.addEventListener('input', () => {
@@ -38,7 +39,9 @@ for (const [key, field] of Object.entries(schoolFields)) {
 
 chrome.storage.local.get(['announcementSite', 'announcementEntry']).then(data => {
   for (const [key, field] of Object.entries(schoolFields)) {
-    if (!schoolEdited.has(key) && !schoolSynced.has(key)) field.value = data[key] ?? '';
+    if (schoolSynced.has(key)) continue;
+    schoolBaseline[key] = data[key] ?? '';
+    if (!schoolEdited.has(key)) field.value = schoolBaseline[key];
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -48,6 +51,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (!changes[key]) continue;
     schoolSyncVersion[key]++;
     const nextVal = changes[key].newValue ?? '';
+    schoolBaseline[key] = nextVal;
     const isSelfEcho = pendingSelfEcho[key] !== null && nextVal === pendingSelfEcho[key];
     pendingSelfEcho[key] = null;
     schoolSyncedValue[key] = nextVal;
@@ -85,50 +89,69 @@ schoolForm.addEventListener('submit', async event => {
       schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
       return;
     }
-    const previous = await chrome.storage.local.get(['announcementEntry', 'announcementLastChoices']);
-    if (submitVersion !== schoolStateVersion) return;
+    const expectedBaseline = { ...schoolBaseline };
     const normalized = { announcementSite: site.href, announcementEntry: entry.href };
     const savedVersions = { ...schoolEditVersion };
-    for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
-    await chrome.storage.local.set(normalized);
-    if (previous.announcementEntry && previous.announcementEntry !== entry.href) {
-      const clean = async () => {
-        const { announcementLastChoices } = await chrome.storage.local.get({ announcementLastChoices: {} });
-        if (!announcementLastChoices || !Object.hasOwn(announcementLastChoices, site.origin)) return;
-        const next = { ...announcementLastChoices };
-        delete next[site.origin];
-        await chrome.storage.local.set({ announcementLastChoices: next });
-      };
-      if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-        await navigator.locks.request('announcementLastChoices', clean);
-      } else {
-        await clean();
+    const runSchoolSave = async () => {
+      const current = await chrome.storage.local.get(['announcementSite', 'announcementEntry']);
+      if (submitVersion !== schoolStateVersion) return;
+      const baselineMoved = Object.keys(schoolFields).some(key =>
+        expectedBaseline[key] !== null && (current[key] ?? '') !== expectedBaseline[key]);
+      if (baselineMoved) {
+        for (const [key, field] of Object.entries(schoolFields)) {
+          schoolBaseline[key] = current[key] ?? '';
+          if (!schoolEdited.has(key)) field.value = schoolBaseline[key];
+        }
+        schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址後再按一次儲存。';
+        return;
       }
-    }
-    const readSyncVersions = { ...schoolSyncVersion };
-    const latest = await chrome.storage.local.get(Object.keys(schoolFields));
-    const resolvedValue = key => (schoolSyncVersion[key] !== readSyncVersions[key]
-      ? schoolSyncedValue[key]
-      : (latest[key] ?? ''));
-    const conflicted = Object.keys(schoolFields).some(key => resolvedValue(key) !== normalized[key]);
-    for (const [key, field] of Object.entries(schoolFields)) {
-      if (schoolEditVersion[key] === savedVersions[key]) {
-        field.value = resolvedValue(key);
-        schoolEdited.delete(key);
+      for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
+      await chrome.storage.local.set(normalized);
+      if (current.announcementEntry && current.announcementEntry !== entry.href) {
+        const clean = async () => {
+          const { announcementLastChoices } = await chrome.storage.local.get({ announcementLastChoices: {} });
+          if (!announcementLastChoices || !Object.hasOwn(announcementLastChoices, site.origin)) return;
+          const next = { ...announcementLastChoices };
+          delete next[site.origin];
+          await chrome.storage.local.set({ announcementLastChoices: next });
+        };
+        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+          await navigator.locks.request('announcementLastChoices', clean);
+        } else {
+          await clean();
+        }
       }
+      const readSyncVersions = { ...schoolSyncVersion };
+      const latest = await chrome.storage.local.get(Object.keys(schoolFields));
+      const resolvedValue = key => (schoolSyncVersion[key] !== readSyncVersions[key]
+        ? schoolSyncedValue[key]
+        : (latest[key] ?? ''));
+      const conflicted = Object.keys(schoolFields).some(key => resolvedValue(key) !== normalized[key]);
+      for (const [key, field] of Object.entries(schoolFields)) {
+        schoolBaseline[key] = resolvedValue(key);
+        if (schoolEditVersion[key] === savedVersions[key]) {
+          field.value = resolvedValue(key);
+          schoolEdited.delete(key);
+        }
+      }
+      if (conflicted) {
+        schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
+        return;
+      }
+      const editedDuringSave = Object.keys(schoolFields).some(key => schoolEditVersion[key] !== savedVersions[key]);
+      if (editedDuringSave) {
+        schoolStatus.textContent = '已儲存先前的網址，目前修改尚未儲存，請確認後再按一次儲存。';
+        return;
+      }
+      schoolStatus.textContent = granted
+        ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
+        : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
+    };
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      await navigator.locks.request('schoolSiteSettings', runSchoolSave);
+    } else {
+      await runSchoolSave();
     }
-    if (conflicted) {
-      schoolStatus.textContent = '設定已在其他分頁更新，請確認目前網址。';
-      return;
-    }
-    const editedDuringSave = Object.keys(schoolFields).some(key => schoolEditVersion[key] !== savedVersions[key]);
-    if (editedDuringSave) {
-      schoolStatus.textContent = '已儲存先前的網址，目前修改尚未儲存，請確認後再按一次儲存。';
-      return;
-    }
-    schoolStatus.textContent = granted
-      ? '已儲存並授權學校網站，之後開啟公告頁會自動背景讀取。'
-      : '已儲存學校網站網址，但尚未授權網站權限；之後開啟公告頁時可再點讀取授權。';
   } catch (error) {
     schoolStatus.textContent = error.message;
 

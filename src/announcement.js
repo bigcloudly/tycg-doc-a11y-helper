@@ -979,12 +979,12 @@ async function collectSelectedAttachments() {
   }
   return files;
 }
-async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion, signal) {
+async function inspectViaFetch(entry, settingsVersion = schoolSettingsVersion, signal, tabVersion = tabSelectionVersion) {
+  if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return false;
   const requestVersion = ++inspectRequestVersion;
-  if (settingsVersion !== schoolSettingsVersion) return false;
   inspected = null;
   const { parsed } = await fetchAnnouncementForm(entry, { signal });
-  if (settingsVersion !== schoolSettingsVersion || requestVersion !== inspectRequestVersion) return false;
+  if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion || requestVersion !== inspectRequestVersion) return false;
   renderChoices('tags', parsed.snapshot.tags);
   renderChoices('groups', parsed.snapshot.groups);
   const appliedLast = applyRememberedChoiceIfEnabled();
@@ -1114,15 +1114,16 @@ async function inspect(settingsVersion = schoolSettingsVersion, expectedTabId, e
 // Returning from the school login needs no button: try quietly until the form can be read.
 let lastLoginRetry = 0;
 async function retryAfterLogin() {
+  const tabVersion = tabSelectionVersion;
   const settingsVersion = schoolSettingsVersion;
   if (inspected || connectInFlight || typeof fetch !== 'function' || Date.now() - lastLoginRetry < 1500) return;
   let entry;
   try { entry = announcementEntry(); } catch { return; }
   lastLoginRetry = Date.now();
   if (!await hasPermission(siteUrl()) || inspected || connectInFlight) return;
-  if (settingsVersion !== schoolSettingsVersion) return;
+  if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const task = inspectViaFetch(entry, settingsVersion, controller?.signal)
+  const task = inspectViaFetch(entry, settingsVersion, controller?.signal, tabVersion)
     .catch(() => {})
     .finally(() => finishSchoolConnection(task, controller));
   connectInFlight = task;
@@ -1214,7 +1215,7 @@ async function connectAndInspect({autoOpen = true, requestPermission = true} = {
     if (tabs.length) renderTabOptions(tabs, $('tab').value);
     if (typeof fetch === 'function') {
       try {
-        return Boolean(await inspectViaFetch(entry, settingsVersion, controller?.signal));
+        return Boolean(await inspectViaFetch(entry, settingsVersion, controller?.signal, tabVersion));
       } catch (fetchError) {
         if (stale()) return false;
         if (/尚未登入|導向登入頁|找不到公告表單|編輯既有公告/.test(fetchError.message)) throw fetchError;
@@ -1700,6 +1701,7 @@ chrome.permissions?.onAdded?.addListener(async () => {
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes.announcementLastChoices) {
+    schoolChangedKeys.add('announcementLastChoices');
     const choices = changes.announcementLastChoices.newValue;
     savedLastChoices = choices && typeof choices === 'object' ? choices : {};
   }
