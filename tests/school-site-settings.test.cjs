@@ -24,6 +24,8 @@ test('normalize school URLs and accept only same-origin creation pages', () => {
 });
 
 const invalidEntries = [
+  tadnews + '?op=edit&op=delete', tadnews + '?OP=edit',
+  tadnews + '?op=edit', tadnews + '?TYPE=news',
   tadnews + '?x=1;nsn=123', entry + ';content_id=1',
   tadnews + '?nsn%00x=123', entry + '&content_id%00x=1',
   entry + '&op%00x=edit', entry + '&type%00x=other',
@@ -36,6 +38,11 @@ const invalidEntries = [
 ];
 test('reject duplicate and case-variant query keys in both validators', () => {
   const h = harness({}, false);
+  const valid = tadnews + '?op=tad_news_form';
+  h.elements.get('site').value = site;
+  h.elements.get('entry').value = valid;
+  assert.equal(helper.parseAnnouncementEntryUrl(site, valid).entry.href, valid);
+  assert.equal(vm.runInContext('announcementEntry().href', h.context), valid);
   for (const raw of invalidEntries) {
     assert.throws(() => helper.parseAnnouncementEntryUrl(site, raw), /既有公告/);
     h.elements.get('site').value = site;
@@ -471,6 +478,33 @@ test('school switch replaces old status and ignores expired connection errors', 
   old.resolve(false);
   await new Promise(setImmediate);
   assert.equal(status.textContent, '背景自動連線未完成：讀取失敗');
+});
+
+test('tab switch during fill query discards the old tab and status', async () => {
+  const h = harness({ permissionGranted: true, storage: { announcementSite: site, announcementEntry: entry } });
+  await new Promise(setImmediate);
+  const get = id => h.elements.get(id);
+  get('title').value = 'News';
+  get('body').value = '<p>Welcome</p>';
+  const pending = deferred();
+  const calls = [];
+  const { chrome } = h.context;
+  h.context.querySchoolTabs = () => {
+    calls.push('query');
+    return pending.promise;
+  };
+  h.context.waitForTabComplete = async () => {};
+  h.context.connectAndInspect = async () => false;
+  chrome.scripting.executeScript = async () => calls.push('script');
+  chrome.tabs.update = async () => calls.push('activate');
+  h.context.inspect = async () => false;
+  const filling = get('fill').click();
+  get('tab').value = '99';
+  await get('tab').dispatch('change');
+  pending.resolve([{ id: 42, url: entry }]);
+  await filling;
+  assert.equal(get('tab').value, '99');
+  assert.deepEqual(calls, ['query']);
 });
 
 test('school switch during fill query discards the old tab and status', async () => {

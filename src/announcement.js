@@ -8,6 +8,7 @@ let parentDraftReceived = false;
 let connectInFlight = null;
 let connectAbort = null;
 let schoolSettingsVersion = 0;
+let tabSelectionVersion = 0;
 const schoolFieldVersion = { announcementSite: 0, announcementEntry: 0 };
 const schoolChangedKeys = new Set();
 let syncingFromPreview = false;
@@ -163,6 +164,9 @@ function announcementEntry() {
   if (!uniqueOptional('page_id') || !uniqueOptional('department_id')) {
     throw new Error('公告網址不可包含重複或異常的 page_id／department_id 參數。');
   }
+  if (!uniqueOptional('op') || !uniqueOptional('type')) {
+    throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
+  }
   const single = (name, expected) => {
     const values = entry.searchParams.getAll(name);
     return values.length === 1 && values[0] === expected
@@ -174,7 +178,7 @@ function announcementEntry() {
   }
   const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
     && single('op', 'school_content_create') && single('type', 'news');
-  const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname);
+  const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname) && (!entry.searchParams.has('op') || single('op', 'tad_news_form'));
   if(!school && !tadnews) throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
   return entry;
 }
@@ -1274,7 +1278,7 @@ handle('open',async()=>{
 handle('inspect',async()=>{
   await connectAndInspect({autoOpen:true, requestPermission:true});
 });
-$('tab').addEventListener('change',async()=>{try{await inspect();}catch(error){report(error.message);}});
+$('tab').addEventListener('change',async()=>{tabSelectionVersion++;try{await inspect();}catch(error){report(error.message);}});
 $('groups').addEventListener('change',updateAudienceText);
 if ($('remember-choices')) $('remember-choices').addEventListener('change', async () => {
   rememberChoices = $('remember-choices').checked;
@@ -1569,9 +1573,10 @@ if ($('post-publish-file')) $('post-publish-file').addEventListener('click', () 
   }
 });
 handle('fill',async()=>{
+  const fillTabVersion = tabSelectionVersion;
   const fillSchoolVersion = schoolSettingsVersion;
   const fillDraft = currentDraftMeta;
-  const isCurrent = () => fillSchoolVersion === schoolSettingsVersion && fillDraft === currentDraftMeta;
+  const isCurrent = () => fillSchoolVersion === schoolSettingsVersion && fillDraft === currentDraftMeta && fillTabVersion === tabSelectionVersion;
   try {
     const url = siteUrl();
     const entry = announcementEntry();

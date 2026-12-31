@@ -34,6 +34,9 @@ var SchoolSiteHelper = (() => {
     if (!uniqueOptional('page_id') || !uniqueOptional('department_id')) {
       throw new Error('公告網址不可包含重複或異常的 page_id／department_id 參數。');
     }
+    if (!uniqueOptional('op') || !uniqueOptional('type')) {
+      throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
+    }
     const single = (name, expected) => {
       const values = entry.searchParams.getAll(name);
       return values.length === 1 && values[0] === expected
@@ -45,7 +48,7 @@ var SchoolSiteHelper = (() => {
     }
     const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
       && single('op', 'school_content_create') && single('type', 'news');
-    const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname);
+    const tadnews = /\/modules\/tadnews\/post\.php$/.test(entry.pathname) && (!entry.searchParams.has('op') || single('op', 'tad_news_form'));
     if (!school && !tadnews) throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
     return { site, entry };
   }
