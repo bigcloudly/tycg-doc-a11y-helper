@@ -25,7 +25,10 @@ const schoolSynced = new Set();
 let schoolStateVersion = 0;
 const schoolFields = { announcementSite: schoolSite, announcementEntry: schoolEntry };
 for (const [key, field] of Object.entries(schoolFields)) {
-  field.addEventListener('input', () => schoolEdited.add(key));
+  field.addEventListener('input', () => {
+    schoolEdited.add(key);
+    schoolStateVersion++;
+  });
 }
 
 chrome.storage.local.get(['announcementSite', 'announcementEntry']).then(data => {
@@ -39,6 +42,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   for (const [key, field] of Object.entries(schoolFields)) {
     if (!changes[key]) continue;
     schoolSynced.add(key);
+    if (schoolEdited.has(key)) {
+      schoolStatus.textContent = '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。';
+      continue;
+    }
     field.value = changes[key].newValue ?? '';
   }
 });

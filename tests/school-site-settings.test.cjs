@@ -24,6 +24,8 @@ test('normalize school URLs and accept only same-origin creation pages', () => {
 });
 
 const invalidEntries = [
+  tadnews + '?nsn%5B%5D=1', entry + '&content.id=1', entry + '&content%20id=1',
+  entry + '&op%5B%5D=edit', entry + '&type%5B%5D=other',
   tadnews + '?nsn=&nsn=123', entry + '&content_id=&content_id=123',
   entry + '&op=school_content_create&op=edit', entry + '&type=news&type=other',
   tadnews + '?NSN=1', entry + '&OP=edit', entry + '&TYPE=news',
@@ -132,6 +134,27 @@ test('late initial read preserves edited and synced fields', async () => {
   assert.equal(h.news.value, tadnews);
 });
 
+test('external changes preserve edited school input', async () => {
+  const h = await options(true);
+  h.input.value = 'draft';
+  h.input.input();
+  h.listeners.forEach(fn => fn({ announcementSite: { newValue: site } }, 'local'));
+  assert.equal(h.input.value, 'draft');
+  assert.equal(h.status.textContent, '設定已在其他分頁更新，已保留您目前未儲存的輸入內容。');
+});
+
+test('editing during permission request aborts save', async () => {
+  const permission = deferred();
+  const h = await options(permission.promise);
+  const saving = h.submit();
+  h.input.value = 'draft';
+  h.input.input();
+  permission.resolve(true);
+  await saving;
+  assert.deepEqual(h.calls, [['request', site + '*']]);
+  assert.equal(h.input.value, 'draft');
+});
+
 test('permission wait aborts save after external change', async () => {
   const permission = deferred();
   const h = await options(permission.promise);
@@ -190,6 +213,19 @@ test('login and open read current settings without writing', async () => {
   await h.elements.get('open').click();
   assert.deepEqual(Array.from(h.createdTabs, tab => tab.url), [next, h.stored.announcementEntry]);
   assert.deepEqual(writes, []);
+});
+
+test('login merges site when entry changes during refresh', async () => {
+  const h = harness({});
+  await new Promise(setImmediate);
+  const read = deferred();
+  h.context.chrome.storage.local.get = () => read.promise;
+  const login = h.elements.get('login').click();
+  h.context.chrome.changed({ announcementEntry: { newValue: tadnews } }, 'local');
+  read.resolve({ announcementSite: site, announcementEntry: entry });
+  await login;
+  assert.equal(h.createdTabs[0].url, site);
+  assert.equal(vm.runInContext('announcementEntry().href', h.context), tadnews);
 });
 
 test('late announcement settings read preserves change events', async () => {

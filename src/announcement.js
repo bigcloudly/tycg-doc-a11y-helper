@@ -7,6 +7,7 @@ let prepared = null;
 let parentDraftReceived = false;
 let connectInFlight = null;
 let schoolSettingsVersion = 0;
+const schoolFieldVersion = { announcementSite: 0, announcementEntry: 0 };
 let pendingSchoolReconnect = false;
 const schoolChangedKeys = new Set();
 let syncingFromPreview = false;
@@ -154,12 +155,13 @@ function announcementEntry() {
   const entry = new URL(raw);
   if(entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
   const keys = [...entry.searchParams.keys()];
+  const phpKey = key => key.trim().split('[')[0].replace(/[\s.]+/g, '_').toLowerCase();
   const single = (name, expected) => {
     const values = entry.searchParams.getAll(name);
     return values.length === 1 && values[0] === expected
-      && keys.filter(key => key.toLowerCase() === name).length === 1;
+      && keys.filter(key => phpKey(key) === name).length === 1;
   };
-  if (keys.some(key => /^(?:content_id|nsn)$/i.test(key))) {
+  if (keys.some(key => ['content_id', 'nsn'].includes(phpKey(key)))) {
     throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
   }
   const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
@@ -1186,12 +1188,19 @@ if ($('open-school-settings')) handle('open-school-settings', async () => {
 });
 async function refreshSavedSchoolSettings() {
   if ($('site') && $('entry')) return;
-  const version = schoolSettingsVersion;
+  const siteVer = schoolFieldVersion.announcementSite;
+  const entryVer = schoolFieldVersion.announcementEntry;
   const data = await chrome.storage.local.get(['announcementSite', 'announcementEntry']);
-  if (version !== schoolSettingsVersion) return;
-  schoolChangedKeys.add('announcementSite');
-  schoolChangedKeys.add('announcementEntry');
-  applySchoolSettings({ announcementSite: data.announcementSite, announcementEntry: data.announcementEntry });
+  const updated = {};
+  if (siteVer === schoolFieldVersion.announcementSite) {
+    schoolChangedKeys.add('announcementSite');
+    updated.announcementSite = data.announcementSite;
+  }
+  if (entryVer === schoolFieldVersion.announcementEntry) {
+    schoolChangedKeys.add('announcementEntry');
+    updated.announcementEntry = data.announcementEntry;
+  }
+  applySchoolSettings(updated);
 }
 handle('login',async()=>{
   await refreshSavedSchoolSettings();
@@ -1571,6 +1580,7 @@ chrome.storage.onChanged?.addListener((changes, area) => {
   const data = {};
   for (const key of ['announcementSite', 'announcementEntry']) {
     if (!changes[key]) continue;
+    schoolFieldVersion[key]++;
     schoolChangedKeys.add(key);
     data[key] = changes[key].newValue;
   }

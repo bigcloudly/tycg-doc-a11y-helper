@@ -26,12 +26,13 @@ var SchoolSiteHelper = (() => {
     }
     if (entry.protocol !== 'https:' || entry.origin !== site.origin || entry.username || entry.password) throw new Error('公告網址必須與學校網站同一個 HTTPS 網域。');
     const keys = [...entry.searchParams.keys()];
+    const phpKey = key => key.trim().split('[')[0].replace(/[\s.]+/g, '_').toLowerCase();
     const single = (name, expected) => {
       const values = entry.searchParams.getAll(name);
       return values.length === 1 && values[0] === expected
-        && keys.filter(key => key.toLowerCase() === name).length === 1;
+        && keys.filter(key => phpKey(key) === name).length === 1;
     };
-    if (keys.some(key => /^(?:content_id|nsn)$/i.test(key))) {
+    if (keys.some(key => ['content_id', 'nsn'].includes(phpKey(key)))) {
       throw new Error('請填寫新增公告網址，不可使用既有公告的編輯網址。');
     }
     const school = /\/modules\/school\/index\.php$/.test(entry.pathname)
