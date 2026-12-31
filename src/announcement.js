@@ -190,7 +190,8 @@ function isMatchingAnnouncementTab(tab, entry) {
     const url = new URL(tab.url);
     const keys = [...url.searchParams.keys()];
     const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
-    const matches = url.origin === entry.origin && url.pathname === entry.pathname
+    const matches = url.protocol === 'https:' && !url.username && !url.password &&
+      url.origin === entry.origin && url.pathname === entry.pathname
       && !url.search.includes(';')
       && !keys.some(key => key.includes('\0') || ['content_id', 'nsn'].includes(phpKey(key)))
       && ['op', 'type', 'page_id', 'department_id'].every(name => {
@@ -1306,20 +1307,22 @@ handle('login',async()=>{
   report('已開啟學校網站，請從網站登入。登入後若尚未設定新增公告網址，請將完整網址貼至「面板與系統設定」；已填過網址時，回到這裡會自動讀取標籤。');
 });
 handle('open',async()=>{
+  const tabVersion = tabSelectionVersion;
   await refreshSavedSchoolSettings();
   const settingsVersion = schoolSettingsVersion;
   const entry=announcementEntry();
   if ($('site') && $('entry')) {
     await chrome.storage.local.set({announcementSite:siteUrl().href,announcementEntry:entry.href});
   }
-  if (settingsVersion !== schoolSettingsVersion) return;
+  if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
   inspected=null;
-  if (await hasPermission(siteUrl())) {
-    await openBackgroundTabAndInspect(entry, settingsVersion);
+  const permitted = await hasPermission(siteUrl());
+  if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
+  if (permitted) {
+    await openBackgroundTabAndInspect(entry, settingsVersion, tabVersion);
   } else {
-    if (settingsVersion !== schoolSettingsVersion) return;
     const tab=await chrome.tabs.create({url:entry.href,active:false});
-    if (settingsVersion !== schoolSettingsVersion) return;
+    if (settingsVersion !== schoolSettingsVersion || tabVersion !== tabSelectionVersion) return;
     $('tab').replaceChildren(new Option('背景公告分頁',tab.id));
     report('已在背景開啟公告分頁（未切換畫面）。請按「讀取標籤／群組（不開分頁）」授權並讀取。');
   }

@@ -8,11 +8,12 @@ async function announcementAdapter(action, payload = {}) {
   if (form.querySelector('[name="nsn"]')?.value && form.querySelector('[name="nsn"]').value !== '0') throw new Error('目前是編輯既有公告，請開啟新增公告。');
   const contentId = form.querySelector('[name="content_id"]')?.value;
   const pageUrl = new URL(location.href);
-  if (payload.expectedEntry && pageUrl.protocol !== 'file:') {
+  if (payload.expectedEntry) {
     const expected = new URL(payload.expectedEntry);
     const keys = [...pageUrl.searchParams.keys()];
     const phpKey = key => key.trim().split('[')[0].replace(/[\s.]/g, '_').toLowerCase();
-    const matches = pageUrl.origin === expected.origin && pageUrl.pathname === expected.pathname
+    const matches = pageUrl.protocol === 'https:' && !pageUrl.username && !pageUrl.password &&
+      pageUrl.origin === expected.origin && pageUrl.pathname === expected.pathname
       && !pageUrl.search.includes(';')
       && !keys.some(key => key.includes('\0') || ['content_id', 'nsn'].includes(phpKey(key)))
       && ['op', 'type', 'page_id', 'department_id'].every(name => {

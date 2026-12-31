@@ -983,3 +983,54 @@ test('locked save preserves draft when another page writes before notification',
   assert.equal(h.input.value, site);
   assert.equal(h.status.textContent, '設定已在其他分頁更新，請確認目前網址後再按一次儲存。');
 });
+
+test('expected entry rejects local files and credentials', async () => {
+  const h = harness({}, false);
+  const matches = vm.runInContext('isMatchingAnnouncementTab', h.context);
+  const adapter = fs.readFileSync(path.join(__dirname, '../src/announcement-adapter.js'), 'utf8');
+  for (const url of ['file:///draft.html', entry.replace('https://', 'https://u:p@')]) {
+    const expectedEntry = new URL(entry);
+    assert.equal(matches({ url }, expectedEntry), false);
+    const form = { querySelector: () => null };
+    const document = { querySelector: () => ({ form }) };
+    const fill = vm.runInNewContext(adapter + '\nannouncementAdapter', { document, URL, location: { href: url } });
+    await assert.rejects(fill('fill', { expectedEntry }), /入口不符/);
+  }
+});
+
+test('first entry save removes legacy origin in the same write', async () => {
+  const origin = new URL(site).origin;
+  const h = await options(true, {
+    announcementSite: site,
+    announcementLastChoices: { [origin]: {}, [entry]: {} }
+  });
+  h.news.value = entry;
+  await h.submit();
+  const writes = h.calls.filter(([action]) => action === 'set');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][1].announcementEntry, entry);
+  assert.deepEqual(Object.keys(writes[0][1].announcementLastChoices), [entry]);
+});
+
+test('tab selection during open permission check wins', async () => {
+  const h = harness({ storage: { announcementSite: site, announcementEntry: entry } });
+  await new Promise(setImmediate);
+  const pending = deferred();
+  const started = deferred();
+  const calls = [];
+  h.context.hasPermission = () => {
+    started.resolve();
+    return pending.promise;
+  };
+  h.context.openBackgroundTabAndInspect = () => calls.push('inspect');
+  const tab = h.elements.get('tab');
+  const opening = h.elements.get('open').click();
+  await started.promise;
+  tab.value = '99';
+  await tab.dispatch('change');
+  tab.replaceChildren = () => calls.push('reset');
+  pending.resolve(true);
+  await opening;
+  assert.equal(tab.value, '99');
+  assert.deepEqual(calls, []);
+});

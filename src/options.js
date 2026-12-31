@@ -106,7 +106,7 @@ schoolForm.addEventListener('submit', async event => {
       for (const key of Object.keys(schoolFields)) pendingSelfEcho[key] = normalized[key];
       const payload = { ...normalized };
       const choices = current.announcementLastChoices;
-      if (current.announcementEntry && current.announcementEntry !== entry.href &&
+      if (current.announcementEntry !== entry.href &&
           choices && typeof choices === 'object' && Object.hasOwn(choices, site.origin)) {
         const nextChoices = { ...choices };
         delete nextChoices[site.origin];
