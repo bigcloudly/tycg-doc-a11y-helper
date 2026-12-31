@@ -436,6 +436,8 @@ const LEGACY_IDB_NAME = "qingxi-doc-helper-db";
 const IDB_STORE = "handles";
 const IDB_ROOT_KEY = "archiveRootHandle";
 
+const IDB_MIGRATED_KEY = "archiveRootMigrated";
+
 function openHandleDb(name = IDB_NAME) {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -450,8 +452,13 @@ function openHandleDb(name = IDB_NAME) {
           req.result.createObjectStore(IDB_STORE);
         }
       };
+      let blocked = false;
+      req.onblocked = () => {
+        blocked = true;
+        resolve(null);
+      };
       req.onsuccess = () => {
-        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        if (blocked || !req.result.objectStoreNames.contains(IDB_STORE)) {
           req.result.close();
           resolve(null);
           return;
@@ -465,64 +472,74 @@ function openHandleDb(name = IDB_NAME) {
   });
 }
 
-async function saveDirectoryHandleToIdb(handle) {
-  const db = await openHandleDb();
+async function updateDirectoryHandleInDb(name, handle) {
+  const db = await openHandleDb(name);
   if (!db) return;
   return new Promise((resolve) => {
+    let tx;
     try {
-      const tx = db.transaction(IDB_STORE, "readwrite");
-      db.close();
-      tx.objectStore(IDB_STORE).put(handle, IDB_ROOT_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx = db.transaction(IDB_STORE, "readwrite");
+      tx.oncomplete = tx.onerror = tx.onabort = () => resolve();
+      const store = tx.objectStore(IDB_STORE);
+      if (handle) store.put(handle, IDB_ROOT_KEY);
+      else store.delete(IDB_ROOT_KEY);
+      if (name === IDB_NAME) store.put(true, IDB_MIGRATED_KEY);
     } catch {
+      if (tx) tx.abort();
       resolve();
+    } finally {
+      db.close();
     }
   });
+}
+
+async function saveDirectoryHandleToIdb(handle) {
+  await updateDirectoryHandleInDb(IDB_NAME, handle);
+}
+
+async function clearDirectoryHandleFromIdb() {
+  await updateDirectoryHandleInDb(IDB_NAME, null);
+  await updateDirectoryHandleInDb(LEGACY_IDB_NAME, null);
 }
 
 async function loadDirectoryHandleFromIdb() {
   const current = await readDirectoryHandleFromIdb(IDB_NAME);
-  if (current) return current;
+  if (!current || current.handle || current.migrated) return current?.handle ?? null;
 
-  const handle = await readDirectoryHandleFromIdb(LEGACY_IDB_NAME);
-  if (handle) await saveDirectoryHandleToIdb(handle);
-  return handle;
+  const legacy = await readDirectoryHandleFromIdb(LEGACY_IDB_NAME);
+  if (!legacy?.handle) return null;
+  const result = await readDirectoryHandleFromIdb(IDB_NAME, legacy.handle);
+  return result?.handle ?? null;
 }
 
-async function readDirectoryHandleFromIdb(name) {
+async function readDirectoryHandleFromIdb(name, candidate = null) {
   const db = await openHandleDb(name);
   if (!db) return null;
   return new Promise((resolve) => {
+    let state;
     try {
-      const tx = db.transaction(IDB_STORE, "readonly");
-      db.close();
-      const req = tx.objectStore(IDB_STORE).get(IDB_ROOT_KEY);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
+      const tx = db.transaction(IDB_STORE, candidate ? "readwrite" : "readonly");
+      tx.onabort = tx.onerror = () => resolve(null);
+      tx.oncomplete = () => resolve(state);
+      const store = tx.objectStore(IDB_STORE);
+      const root = store.get(IDB_ROOT_KEY);
+      const migrated = store.get(IDB_MIGRATED_KEY);
+      migrated.onsuccess = () => {
+        state = { handle: root.result, migrated: migrated.result === true };
+        if (candidate && root.result === undefined && migrated.result === undefined) {
+          try {
+            store.put(candidate, IDB_ROOT_KEY);
+            store.put(true, IDB_MIGRATED_KEY);
+            state = { handle: candidate, migrated: true };
+          } catch {
+            tx.abort();
+          }
+        }
+      };
     } catch {
       resolve(null);
-    }
-  });
-}
-
-async function clearDirectoryHandleFromIdb() {
-  await clearDirectoryHandleInDb(LEGACY_IDB_NAME);
-  await clearDirectoryHandleInDb(IDB_NAME);
-}
-
-async function clearDirectoryHandleInDb(name) {
-  const db = await openHandleDb(name);
-  if (!db) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(IDB_STORE, "readwrite");
+    } finally {
       db.close();
-      tx.objectStore(IDB_STORE).delete(IDB_ROOT_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
     }
   });
 }
