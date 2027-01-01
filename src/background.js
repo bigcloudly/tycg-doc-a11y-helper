@@ -43,17 +43,22 @@ async function saveOptionsPageState(values) {
   }
 }
 
-chrome.runtime.onInstalled.addListener(async (details) => {
-  let seenOptionsPageVersion;
-  let installPending = false;
-  let localReadFailed = false;
-  try {
-    const stored = await chrome.storage.local?.get?.(["optionsPageVersion", "optionsPageInstallPending"]);
-    seenOptionsPageVersion = stored?.optionsPageVersion;
-    installPending = Boolean(stored?.optionsPageInstallPending);
-  } catch {
-    localReadFailed = true;
+async function readOptionsPageState() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const stored = await chrome.storage.local?.get?.(["optionsPageVersion", "optionsPageInstallPending"]);
+      return {
+        seenOptionsPageVersion: stored?.optionsPageVersion,
+        installPending: stored?.optionsPageInstallPending === true,
+        localReadFailed: false
+      };
+    } catch {}
   }
+  return { seenOptionsPageVersion: undefined, installPending: false, localReadFailed: true };
+}
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  const { seenOptionsPageVersion, installPending, localReadFailed } = await readOptionsPageState();
 
   const currentVersion = chrome.runtime.getManifest?.()?.version;
   if (localReadFailed && details?.reason !== "install") return;

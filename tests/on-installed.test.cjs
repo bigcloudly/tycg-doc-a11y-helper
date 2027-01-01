@@ -15,10 +15,10 @@ const existing = {
 
 async function run(input = {}) {
   const { reason = 'update', previousVersion, version = 1,
-  currentVersion = '0.3.0', seen, installPending, options = existing, failure, localFailure, localSetFailures = 0, reject = false } = input;
+  currentVersion = '0.3.0', seen, installPending, options = existing, failure, localFailure, localGetFailures = 0, localSetFailures = 0, reject = false } = input;
   let listener;
   let localSetAttempts = 0;
-  const result = { opened: 0, sync: [], local: [] };
+  const result = { opened: 0, localGetAttempts: 0, sync: [], local: [] };
   const chrome = {
     runtime: {
       onInstalled: { addListener(fn) { listener = fn; } },
@@ -45,7 +45,8 @@ async function run(input = {}) {
       local: {
         async get(key) {
           result.localKey = [...key];
-          if (localFailure === 'get') throw new Error('local get failed');
+          result.localGetAttempts++;
+          if (localFailure === 'get' || result.localGetAttempts <= localGetFailures) throw new Error('local get failed');
           const stored = {};
           if (seen !== undefined) stored.optionsPageVersion = seen;
           if (installPending !== undefined) stored.optionsPageInstallPending = installPending;
@@ -141,6 +142,17 @@ test('two failed local writes resolve without another attempt', async () => {
   const result = await run({ seen: 1, version: 2, localSetFailures: 2 });
   assert.equal(result.localSetAttempts, 2);
   assert.deepEqual(result.local, []);
+});
+
+test('update retries a failed local read and opens for a newer page version', async () => {
+  const result = await run({ reason: 'update', seen: 1, version: 2, localGetFailures: 1 });
+  assert.equal(result.localGetAttempts, 2);
+  assert.equal(result.opened, 1);
+});
+
+test('update ignores a string false install flag', async () => {
+  const result = await run({ reason: 'update', seen: 1, version: 1, installPending: 'false' });
+  assert.equal(result.opened, 0);
 });
 
 test('local read failure skips update but still opens on install', async () => {
