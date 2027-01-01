@@ -69,6 +69,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     seenOptionsPageVersion === undefined && OPTIONS_PAGE_VERSION === 1)) {
     return;
   }
+  if (localReadFailed) return;
   const optionsPageVersion = Number.isInteger(seenOptionsPageVersion)
     ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
     : OPTIONS_PAGE_VERSION;

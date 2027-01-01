@@ -52,11 +52,10 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
     downloads: { onChanged: event, onDeterminingFilename: event },
     debugger: { onEvent: event }
   };
-  const script = version === 1 ? source : source.replace(
-    'const OPTIONS_PAGE_VERSION = 1;', 'const OPTIONS_PAGE_VERSION = 2;'
-  );
+  const script = source.replace(/const OPTIONS_PAGE_VERSION = \d+;/, `const OPTIONS_PAGE_VERSION = ${version};`);
   const context = vm.createContext({ chrome });
   vm.runInContext(script, context);
+  assert.equal(vm.runInContext('OPTIONS_PAGE_VERSION', context), version);
   const defaults = { ...vm.runInContext('DEFAULT_OPTIONS', context) };
   await listener({ reason, previousVersion });
   assert.deepEqual(result.keys, Object.keys(defaults));
@@ -112,7 +111,7 @@ test('local read failure skips update but still opens on install', async () => {
   assert.deepEqual(update.local, []);
   const install = await run({ reason: 'install', localFailure: 'get' });
   assert.equal(install.opened, 1);
-  assert.deepEqual(install.local, [{ optionsPageVersion: 1 }]);
+  assert.deepEqual(install.local, []);
 });
 
 test('downgrade preserves the newer page version', async () => {
