@@ -86,7 +86,7 @@ for (const failure of [undefined, 'get', 'set']) {
 }
 
 for (const version of [1, 2]) {
-  for (const seen of [undefined, 1]) {
+  for (const seen of version === 2 ? [undefined, 1, 1e30] : [undefined, 1]) {
     test(`update to page ${version} from ${seen ?? 'unrecorded'}`, async () => {
       const result = await run({ version, seen });
       assert.equal(result.opened, version === 2 ? 1 : 0);
@@ -94,6 +94,20 @@ for (const version of [1, 2]) {
     });
   }
 }
+
+test('install records page version 2 after two failed reads and skips reopening on update', async () => {
+  const install = await run({ reason: 'install', version: 2, localGetFailures: 2 });
+  assert.equal(install.opened, 1);
+  assert.equal(install.localGetAttempts, 3);
+  assert.deepEqual(install.local, [{ optionsPageVersion: 2, optionsPageInstallPending: false }]);
+
+  const update = await run({
+    reason: 'update', version: 2, seen: install.local[0].optionsPageVersion,
+    installPending: install.local[0].optionsPageInstallPending
+  });
+  assert.equal(update.opened, 0);
+  assert.deepEqual(update.local, []);
+});
 
 for (const localFailure of [undefined, 'get']) {
   test(`failed install retries on update with page version 1 (local get: ${localFailure ?? 'success'})`, async () => {

@@ -27,7 +27,7 @@ function shouldOpenOptionsOnInstall(
   if (details?.reason === "update" && typeof currentVersion === "string" &&
       currentVersion.length > 0 && details.previousVersion !== currentVersion) {
     if (installPending === true) return true;
-    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
+    const baseline = Number.isSafeInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
       ? seenOptionsPageVersion : 1;
     return baseline < optionsPageVersion;
   }
@@ -58,7 +58,7 @@ async function readOptionsPageState() {
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  const { seenOptionsPageVersion, installPending, localReadFailed } = await readOptionsPageState();
+  let { seenOptionsPageVersion, installPending, localReadFailed } = await readOptionsPageState();
 
   const currentVersion = chrome.runtime.getManifest?.()?.version;
   if (localReadFailed && details?.reason !== "install") return;
@@ -79,7 +79,10 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     seenOptionsPageVersion === undefined && !installPending && OPTIONS_PAGE_VERSION === 1)) {
     return;
   }
-  const optionsPageVersion = Number.isInteger(seenOptionsPageVersion)
+  if (localReadFailed) {
+    ({ seenOptionsPageVersion, localReadFailed } = await readOptionsPageState());
+  }
+  const optionsPageVersion = Number.isSafeInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
     ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
     : OPTIONS_PAGE_VERSION;
   const values = localReadFailed ? {} : { optionsPageVersion };
