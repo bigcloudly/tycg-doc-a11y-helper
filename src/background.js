@@ -34,6 +34,15 @@ function shouldOpenOptionsOnInstall(
   return false;
 }
 
+async function saveOptionsPageState(values) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await chrome.storage.local?.set?.(values);
+      return;
+    } catch {}
+  }
+}
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   let seenOptionsPageVersion;
   let installPending = false;
@@ -56,9 +65,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       await chrome.runtime.openOptionsPage();
     } catch {
       if (details?.reason === "install") {
-        try {
-          await chrome.storage.local?.set?.({ optionsPageInstallPending: true });
-        } catch {}
+        await saveOptionsPageState({ optionsPageInstallPending: true });
       }
       return;
     }
@@ -70,13 +77,11 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const optionsPageVersion = Number.isInteger(seenOptionsPageVersion)
     ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
     : OPTIONS_PAGE_VERSION;
-  try {
-    const values = localReadFailed ? {} : { optionsPageVersion };
-    if (installPending || details?.reason === "install") {
-      values.optionsPageInstallPending = false;
-    }
-    await chrome.storage.local?.set?.(values);
-  } catch {}
+  const values = localReadFailed ? {} : { optionsPageVersion };
+  if (installPending || details?.reason === "install") {
+    values.optionsPageInstallPending = false;
+  }
+  await saveOptionsPageState(values);
 });
 
 // Without a reply the page would wait forever and keep its buttons disabled.

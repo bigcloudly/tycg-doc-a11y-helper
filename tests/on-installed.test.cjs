@@ -13,9 +13,11 @@ const existing = {
   attachmentPrefix: undefined
 };
 
-async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
-  currentVersion = '0.3.0', seen, installPending, options = existing, failure, localFailure, reject = false } = {}) {
+async function run(input = {}) {
+  const { reason = 'update', previousVersion, version = 1,
+  currentVersion = '0.3.0', seen, installPending, options = existing, failure, localFailure, localSetFailures = 0, reject = false } = input;
   let listener;
+  let localSetAttempts = 0;
   const result = { opened: 0, sync: [], local: [] };
   const chrome = {
     runtime: {
@@ -49,7 +51,10 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
           if (installPending !== undefined) stored.optionsPageInstallPending = installPending;
           return stored;
         },
-        async set(values) { result.local.push({ ...values }); }
+        async set(values) {
+          if (++localSetAttempts <= localSetFailures) throw new Error('local set failed');
+          result.local.push({ ...values });
+        }
       }
     },
     tabs: { onCreated: event, onUpdated: event },
@@ -62,12 +67,12 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
   assert.equal(vm.runInContext('OPTIONS_PAGE_VERSION', context), version);
   const defaults = { ...vm.runInContext('DEFAULT_OPTIONS', context) };
   const original = { ...options };
-  await listener({ reason, previousVersion });
+  await listener({ reason, previousVersion: 'previousVersion' in input ? previousVersion : '0.2.0' });
   assert.equal(result.keys, undefined);
   assert.deepEqual(result.sync, []);
   assert.deepEqual(options, original);
   assert.deepEqual(result.localKey, ['optionsPageVersion', 'optionsPageInstallPending']);
-  return { ...result, defaults };
+  return { ...result, defaults, localSetAttempts };
 }
 
 for (const failure of [undefined, 'get', 'set']) {
@@ -108,15 +113,35 @@ for (const reason of ['install', 'update']) {
   });
 }
 
-for (const reason of ['update', 'chrome_update', 'shared_module_update']) {
+for (const reason of ['update']) {
   test(`${reason} at the same extension version skips opening and redundant sync writes`, async () => {
     const { defaults } = await run({ reason: 'install' });
-    const result = await run({ reason, previousVersion: '0.3.0', version: 2, options: defaults });
+    const result = await run({ previousVersion: '0.3.0', version: 2, options: defaults });
     assert.equal(result.opened, 0);
     assert.deepEqual(result.sync, []);
     assert.deepEqual(result.local, []);
   });
 }
+
+for (const reason of ['chrome_update', 'shared_module_update']) {
+  test(`${reason} ignores a newer options page version`, async () => {
+    const result = await run({ reason, previousVersion: undefined, seen: 1, version: 2 });
+    assert.equal(result.opened, 0);
+    assert.deepEqual(result.local, []);
+  });
+}
+
+test('retries a failed local write and records the new version', async () => {
+  const result = await run({ seen: 1, version: 2, localSetFailures: 1 });
+  assert.equal(result.localSetAttempts, 2);
+  assert.deepEqual(result.local, [{ optionsPageVersion: 2 }]);
+});
+
+test('two failed local writes resolve without another attempt', async () => {
+  const result = await run({ seen: 1, version: 2, localSetFailures: 2 });
+  assert.equal(result.localSetAttempts, 2);
+  assert.deepEqual(result.local, []);
+});
 
 test('local read failure skips update but still opens on install', async () => {
   const update = await run({ version: 2, localFailure: 'get' });
