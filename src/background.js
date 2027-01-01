@@ -21,12 +21,13 @@ const archivedDownloadJobs = new Set();
 const cleanupInProgress = new Set();
 
 function shouldOpenOptionsOnInstall(
-  details, currentVersion, optionsPageVersion = OPTIONS_PAGE_VERSION, seenOptionsPageVersion
+  details, currentVersion, optionsPageVersion = OPTIONS_PAGE_VERSION, seenOptionsPageVersion, installPending = false
 ) {
   if (details?.reason === "install") return true;
   if (details?.reason === "update" && typeof currentVersion === "string" &&
       currentVersion.length > 0 && details.previousVersion !== currentVersion) {
-    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 0
+    if (installPending === true) return true;
+    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
       ? seenOptionsPageVersion : 1;
     return baseline < optionsPageVersion;
   }
@@ -35,10 +36,12 @@ function shouldOpenOptionsOnInstall(
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   let seenOptionsPageVersion;
+  let installPending = false;
   let localReadFailed = false;
   try {
-    const stored = await chrome.storage.local?.get?.("optionsPageVersion");
+    const stored = await chrome.storage.local?.get?.(["optionsPageVersion", "optionsPageInstallPending"]);
     seenOptionsPageVersion = stored?.optionsPageVersion;
+    installPending = Boolean(stored?.optionsPageInstallPending);
   } catch {
     localReadFailed = true;
   }
@@ -46,31 +49,33 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const currentVersion = chrome.runtime.getManifest?.()?.version;
   if (localReadFailed && details?.reason !== "install") return;
   const shouldOpen = shouldOpenOptionsOnInstall(
-    details, currentVersion, OPTIONS_PAGE_VERSION, seenOptionsPageVersion
+    details, currentVersion, OPTIONS_PAGE_VERSION, seenOptionsPageVersion, installPending
   );
   if (shouldOpen) {
     try {
       await chrome.runtime.openOptionsPage();
     } catch {
-      if (details?.reason === "install" && !localReadFailed &&
-          !(Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1)) {
+      if (details?.reason === "install") {
         try {
-          await chrome.storage.local?.set?.({ optionsPageVersion: 0 });
+          await chrome.storage.local?.set?.({ optionsPageInstallPending: true });
         } catch {}
       }
       return;
     }
   } else if (!(details?.reason === "update" && typeof currentVersion === "string" &&
     currentVersion.length > 0 && details.previousVersion !== currentVersion &&
-    seenOptionsPageVersion === undefined && OPTIONS_PAGE_VERSION === 1)) {
+    seenOptionsPageVersion === undefined && !installPending && OPTIONS_PAGE_VERSION === 1)) {
     return;
   }
-  if (localReadFailed) return;
   const optionsPageVersion = Number.isInteger(seenOptionsPageVersion)
     ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
     : OPTIONS_PAGE_VERSION;
   try {
-    await chrome.storage.local?.set?.({ optionsPageVersion });
+    const values = localReadFailed ? {} : { optionsPageVersion };
+    if (installPending || details?.reason === "install") {
+      values.optionsPageInstallPending = false;
+    }
+    await chrome.storage.local?.set?.(values);
   } catch {}
 });
 
