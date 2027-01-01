@@ -9,6 +9,7 @@ const DEFAULT_OPTIONS = {
   filingCaseNo: "1",
   helperUrl: "http://127.0.0.1:17630"
 };
+const OPTIONS_PAGE_VERSION = 1;
 const MONICA_CHAT_URL = "https://monica.im/home/chat/XOOPS%E6%96%87%E7%AB%A0%E7%84%A1%E9%9A%9C%E7%A4%99%E8%99%95%E7%90%86/U2NdApEd";
 let pendingDownloadNames = [];
 let pendingViewerDownloads = [];
@@ -19,24 +20,51 @@ const moveAfterDownloads = new Map();
 const archivedDownloadJobs = new Set();
 const cleanupInProgress = new Set();
 
-function shouldOpenOptionsOnInstall(details, currentVersion) {
-  return details?.reason === "install" ||
-    (details?.reason === "update" && typeof currentVersion === "string" &&
-      currentVersion.length > 0 && details.previousVersion !== currentVersion);
+function shouldOpenOptionsOnInstall(
+  details, currentVersion, optionsPageVersion = OPTIONS_PAGE_VERSION, seenOptionsPageVersion
+) {
+  if (details?.reason === "install") return true;
+  if (details?.reason === "update" && typeof currentVersion === "string" &&
+      currentVersion.length > 0 && details.previousVersion !== currentVersion) {
+    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
+      ? seenOptionsPageVersion : 1;
+    return baseline < optionsPageVersion;
+  }
+  return false;
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   try {
-    const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
-    const options = { ...DEFAULT_OPTIONS, ...existing };
-    if (details?.reason === "update") {
-      options.askWhereToSave = false;
+    const existing = (await chrome.storage.sync.get(Object.keys(DEFAULT_OPTIONS))) || {};
+    const missing = {};
+    for (const [key, value] of Object.entries(DEFAULT_OPTIONS)) {
+      if (!Object.hasOwn(existing, key) || existing[key] === undefined) missing[key] = value;
     }
-    await chrome.storage.sync.set(options);
+    if (Object.keys(missing).length > 0) await chrome.storage.sync.set(missing);
   } catch {}
-  if (shouldOpenOptionsOnInstall(details, chrome.runtime.getManifest?.()?.version)) {
-    try { await chrome.runtime.openOptionsPage?.(); } catch {}
+
+  let seenOptionsPageVersion;
+  try {
+    const stored = await chrome.storage.local?.get?.("optionsPageVersion");
+    seenOptionsPageVersion = stored?.optionsPageVersion;
+  } catch {}
+
+  const shouldOpen = shouldOpenOptionsOnInstall(
+    details, chrome.runtime.getManifest?.()?.version, OPTIONS_PAGE_VERSION, seenOptionsPageVersion
+  );
+  if (shouldOpen) {
+    try {
+      if (!chrome.runtime.openOptionsPage) return;
+      await chrome.runtime.openOptionsPage?.();
+    } catch {
+      return;
+    }
+  } else if (details?.reason !== "update" || seenOptionsPageVersion === OPTIONS_PAGE_VERSION) {
+    return;
   }
+  try {
+    await chrome.storage.local?.set?.({ optionsPageVersion: OPTIONS_PAGE_VERSION });
+  } catch {}
 });
 
 // Without a reply the page would wait forever and keep its buttons disabled.

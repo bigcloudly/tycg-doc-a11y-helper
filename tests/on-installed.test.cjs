@@ -6,59 +6,101 @@ const { readFileSync } = require('node:fs');
 const source = readFileSync('src/background.js', 'utf8');
 const event = { addListener() {} };
 
-for (const [reason, previousVersion, expected, reject, failure] of [
-  ['install', undefined, 1, false, 'get'],
-  ['update', '0.2.0', 1, false, 'get'],
-  ['install', undefined, 1, false, 'set'],
-  ['update', '0.2.0', 1, false, 'set'],
-  ['install', undefined, 1],
-  ['update', '0.2.0', 1],
-  ['update', '0.3.0', 0],
-  ['chrome_update', undefined, 0],
-  ['shared_module_update', undefined, 0],
-  ['install', undefined, 1, true]
-]) {
-  test(`${reason} ${previousVersion ?? ''} ${failure ?? (reject ? 'reject' : '')}`, async () => {
-    let failed = false;
-    let listener;
-    let saved;
-    let calls = 0;
-    const chrome = {
-      runtime: {
-        onInstalled: { addListener(fn) { listener = fn; } },
-        onMessage: event,
-        getManifest: () => ({ version: '0.3.0' }),
-        async openOptionsPage() {
-          assert.ok(failure ? failed : saved);
-          calls++;
-          if (reject) throw new Error('No window');
+const existing = {
+  askWhereToSave: true,
+  downloadFolder: '?????',
+  filingLevel: '3',
+  attachmentPrefix: undefined
+};
+
+async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
+  seen, options = existing, failure, reject = false } = {}) {
+  let listener;
+  const result = { opened: 0, sync: [], local: [] };
+  const chrome = {
+    runtime: {
+      onInstalled: { addListener(fn) { listener = fn; } },
+      onMessage: event,
+      getManifest: () => ({ version: '0.3.0' }),
+      async openOptionsPage() {
+        result.opened++;
+        if (reject) throw new Error('No window');
+      }
+    },
+    storage: {
+      sync: {
+        async get(keys) {
+          result.keys = [...keys];
+          if (failure === 'get') throw new Error('get failed');
+          return options;
+        },
+        async set(values) {
+          if (failure === 'set') throw new Error('set failed');
+          result.sync.push({ ...values });
         }
       },
-      storage: { sync: {
-        async get() {
-          if (failure === 'get') {
-            failed = true;
-            throw new Error('get failed');
-          }
-          return reason === 'install' ? {} : { askWhereToSave: true };
+      local: {
+        async get(key) {
+          result.localKey = key;
+          return seen === undefined ? {} : { optionsPageVersion: seen };
         },
-        async set(options) {
-          if (failure === 'set') {
-            failed = true;
-            throw new Error('set failed');
-          }
-          saved = options;
-        }
-      } },
-      tabs: { onCreated: event, onUpdated: event },
-      downloads: { onChanged: event, onDeterminingFilename: event },
-      debugger: { onEvent: event }
-    };
-    vm.runInNewContext(source, { chrome });
-    await listener({ reason, previousVersion });
-    assert.equal(calls, expected);
-    if (failure) return;
-    assert.equal(saved.filingLevel, '2');
-    if (reason === 'install' || reason === 'update') assert.equal(saved.askWhereToSave, false);
+        async set(values) { result.local.push({ ...values }); }
+      }
+    },
+    tabs: { onCreated: event, onUpdated: event },
+    downloads: { onChanged: event, onDeterminingFilename: event },
+    debugger: { onEvent: event }
+  };
+  const script = version === 1 ? source : source.replace(
+    'const OPTIONS_PAGE_VERSION = 1;', 'const OPTIONS_PAGE_VERSION = 2;'
+  );
+  const context = vm.createContext({ chrome });
+  vm.runInContext(script, context);
+  const defaults = { ...vm.runInContext('DEFAULT_OPTIONS', context) };
+  await listener({ reason, previousVersion });
+  assert.deepEqual(result.keys, Object.keys(defaults));
+  assert.equal(result.localKey, 'optionsPageVersion');
+  return { ...result, defaults };
+}
+
+for (const failure of [undefined, 'get', 'set']) {
+  test(`install with sync ${failure ?? 'success'}`, async () => {
+    const result = await run({ reason: 'install', options: {}, failure });
+    assert.equal(result.opened, 1);
+    assert.deepEqual(result.sync, failure ? [] : [result.defaults]);
+    assert.deepEqual(result.local, [{ optionsPageVersion: 1 }]);
+  });
+}
+
+for (const version of [1, 2]) {
+  for (const seen of [undefined, 1]) {
+    test(`update to page ${version} from ${seen ?? 'unrecorded'}`, async () => {
+      const result = await run({ version, seen });
+      const missing = { ...result.defaults };
+      delete missing.askWhereToSave;
+      delete missing.downloadFolder;
+      delete missing.filingLevel;
+      assert.deepEqual(result.sync, [missing]);
+      assert.equal(result.opened, version === 2 ? 1 : 0);
+      assert.deepEqual(result.local, seen === version ? [] : [{ optionsPageVersion: version }]);
+    });
+  }
+}
+
+for (const reason of ['install', 'update']) {
+  test(`${reason} does not record a rejected opening`, async () => {
+    const result = await run({ reason, version: reason === 'install' ? 1 : 2, seen: 1, reject: true });
+    assert.equal(result.opened, 1);
+    assert.deepEqual(result.local, []);
+  });
+}
+
+for (const reason of ['update', 'chrome_update', 'shared_module_update']) {
+  test(`${reason} at the same extension version skips opening and redundant sync writes`, async () => {
+    const { defaults } = await run({ reason: 'install' });
+    const result = await run({ reason, previousVersion: '0.3.0', version: 2, options: defaults });
+    assert.equal(result.opened, 0);
+    assert.deepEqual(result.sync, []);
+    assert.deepEqual(result.local, reason === 'update' ? [{ optionsPageVersion: 2 }] : []);
   });
 }
