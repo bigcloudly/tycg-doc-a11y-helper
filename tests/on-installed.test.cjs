@@ -35,8 +35,9 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
           return options;
         },
         async set(values) {
-          if (failure === 'set') throw new Error('set failed');
           result.sync.push({ ...values });
+          if (failure === 'set') throw new Error('set failed');
+          Object.assign(options, values);
         }
       },
       local: {
@@ -57,17 +58,20 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
   vm.runInContext(script, context);
   assert.equal(vm.runInContext('OPTIONS_PAGE_VERSION', context), version);
   const defaults = { ...vm.runInContext('DEFAULT_OPTIONS', context) };
+  const original = { ...options };
   await listener({ reason, previousVersion });
-  assert.deepEqual(result.keys, Object.keys(defaults));
+  assert.equal(result.keys, undefined);
+  assert.deepEqual(result.sync, []);
+  assert.deepEqual(options, original);
   assert.equal(result.localKey, 'optionsPageVersion');
   return { ...result, defaults };
 }
 
 for (const failure of [undefined, 'get', 'set']) {
   test(`install with sync ${failure ?? 'success'}`, async () => {
-    const result = await run({ reason: 'install', options: {}, failure });
+    const result = await run({ reason: 'install', options: { ...existing, crossDevice: true }, failure });
     assert.equal(result.opened, 1);
-    assert.deepEqual(result.sync, failure ? [] : [result.defaults]);
+    assert.deepEqual(result.sync, []);
     assert.deepEqual(result.local, [{ optionsPageVersion: 1 }]);
   });
 }
@@ -76,16 +80,19 @@ for (const version of [1, 2]) {
   for (const seen of [undefined, 1]) {
     test(`update to page ${version} from ${seen ?? 'unrecorded'}`, async () => {
       const result = await run({ version, seen });
-      const missing = { ...result.defaults };
-      delete missing.askWhereToSave;
-      delete missing.downloadFolder;
-      delete missing.filingLevel;
-      assert.deepEqual(result.sync, [missing]);
       assert.equal(result.opened, version === 2 ? 1 : 0);
       assert.deepEqual(result.local, seen === version ? [] : [{ optionsPageVersion: version }]);
     });
   }
 }
+
+test('failed first install retries on update with page version 1', async () => {
+  const install = await run({ reason: 'install', reject: true });
+  assert.deepEqual(install.local, [{ optionsPageVersion: 0 }]);
+  const update = await run({ seen: install.local[0].optionsPageVersion });
+  assert.equal(update.opened, 1);
+  assert.deepEqual(update.local, [{ optionsPageVersion: 1 }]);
+});
 
 for (const reason of ['install', 'update']) {
   test(`${reason} does not record a rejected opening`, async () => {

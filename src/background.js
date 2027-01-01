@@ -26,7 +26,7 @@ function shouldOpenOptionsOnInstall(
   if (details?.reason === "install") return true;
   if (details?.reason === "update" && typeof currentVersion === "string" &&
       currentVersion.length > 0 && details.previousVersion !== currentVersion) {
-    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
+    const baseline = Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 0
       ? seenOptionsPageVersion : 1;
     return baseline < optionsPageVersion;
   }
@@ -34,15 +34,6 @@ function shouldOpenOptionsOnInstall(
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  try {
-    const existing = (await chrome.storage.sync.get(Object.keys(DEFAULT_OPTIONS))) || {};
-    const missing = {};
-    for (const [key, value] of Object.entries(DEFAULT_OPTIONS)) {
-      if (!Object.hasOwn(existing, key) || existing[key] === undefined) missing[key] = value;
-    }
-    if (Object.keys(missing).length > 0) await chrome.storage.sync.set(missing);
-  } catch {}
-
   let seenOptionsPageVersion;
   let localReadFailed = false;
   try {
@@ -59,9 +50,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   );
   if (shouldOpen) {
     try {
-      if (!chrome.runtime.openOptionsPage) return;
       await chrome.runtime.openOptionsPage();
     } catch {
+      if (details?.reason === "install" && !localReadFailed &&
+          !(Number.isInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1)) {
+        try {
+          await chrome.storage.local?.set?.({ optionsPageVersion: 0 });
+        } catch {}
+      }
       return;
     }
   } else if (!(details?.reason === "update" && typeof currentVersion === "string" &&
