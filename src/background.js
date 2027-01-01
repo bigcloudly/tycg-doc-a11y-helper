@@ -9,6 +9,7 @@ const DEFAULT_OPTIONS = {
   filingCaseNo: "1",
   helperUrl: "http://127.0.0.1:17630"
 };
+const OPTIONS_PAGE_VERSION = 1;
 const MONICA_CHAT_URL = "https://monica.im/home/chat/XOOPS%E6%96%87%E7%AB%A0%E7%84%A1%E9%9A%9C%E7%A4%99%E8%99%95%E7%90%86/U2NdApEd";
 let pendingDownloadNames = [];
 let pendingViewerDownloads = [];
@@ -19,24 +20,76 @@ const moveAfterDownloads = new Map();
 const archivedDownloadJobs = new Set();
 const cleanupInProgress = new Set();
 
-function shouldOpenOptionsOnInstall(details, currentVersion) {
-  return details?.reason === "install" ||
-    (details?.reason === "update" && typeof currentVersion === "string" &&
-      currentVersion.length > 0 && details.previousVersion !== currentVersion);
+function shouldOpenOptionsOnInstall(
+  details, currentVersion, optionsPageVersion = OPTIONS_PAGE_VERSION, seenOptionsPageVersion, installPending = false
+) {
+  if (details?.reason === "install") return true;
+  if (details?.reason === "update" && typeof currentVersion === "string" &&
+      currentVersion.length > 0 && details.previousVersion !== currentVersion) {
+    if (installPending === true) return true;
+    const baseline = Number.isSafeInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
+      ? seenOptionsPageVersion : 1;
+    return baseline < optionsPageVersion;
+  }
+  return false;
+}
+
+async function saveOptionsPageState(values) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await chrome.storage.local?.set?.(values);
+      return;
+    } catch {}
+  }
+}
+
+async function readOptionsPageState() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const stored = await chrome.storage.local?.get?.(["optionsPageVersion", "optionsPageInstallPending"]);
+      return {
+        seenOptionsPageVersion: stored?.optionsPageVersion,
+        installPending: stored?.optionsPageInstallPending === true,
+        localReadFailed: false
+      };
+    } catch {}
+  }
+  return { seenOptionsPageVersion: undefined, installPending: false, localReadFailed: true };
 }
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  try {
-    const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
-    const options = { ...DEFAULT_OPTIONS, ...existing };
-    if (details?.reason === "update") {
-      options.askWhereToSave = false;
+  let { seenOptionsPageVersion, installPending, localReadFailed } = await readOptionsPageState();
+
+  const currentVersion = chrome.runtime.getManifest?.()?.version;
+  if (localReadFailed && details?.reason !== "install") return;
+  const shouldOpen = shouldOpenOptionsOnInstall(
+    details, currentVersion, OPTIONS_PAGE_VERSION, seenOptionsPageVersion, installPending
+  );
+  if (shouldOpen) {
+    try {
+      await chrome.runtime.openOptionsPage();
+    } catch {
+      if (details?.reason === "install") {
+        await saveOptionsPageState({ optionsPageInstallPending: true });
+      }
+      return;
     }
-    await chrome.storage.sync.set(options);
-  } catch {}
-  if (shouldOpenOptionsOnInstall(details, chrome.runtime.getManifest?.()?.version)) {
-    try { await chrome.runtime.openOptionsPage?.(); } catch {}
+  } else if (!(details?.reason === "update" && typeof currentVersion === "string" &&
+    currentVersion.length > 0 && details.previousVersion !== currentVersion &&
+    seenOptionsPageVersion === undefined && !installPending && OPTIONS_PAGE_VERSION === 1)) {
+    return;
   }
+  if (localReadFailed) {
+    ({ seenOptionsPageVersion, localReadFailed } = await readOptionsPageState());
+  }
+  const optionsPageVersion = Number.isSafeInteger(seenOptionsPageVersion) && seenOptionsPageVersion >= 1
+    ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
+    : OPTIONS_PAGE_VERSION;
+  const values = localReadFailed ? {} : { optionsPageVersion };
+  if (installPending || details?.reason === "install") {
+    values.optionsPageInstallPending = false;
+  }
+  await saveOptionsPageState(values);
 });
 
 // Without a reply the page would wait forever and keep its buttons disabled.
