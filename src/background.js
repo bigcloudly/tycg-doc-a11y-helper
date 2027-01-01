@@ -44,26 +44,36 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   } catch {}
 
   let seenOptionsPageVersion;
+  let localReadFailed = false;
   try {
     const stored = await chrome.storage.local?.get?.("optionsPageVersion");
     seenOptionsPageVersion = stored?.optionsPageVersion;
-  } catch {}
+  } catch {
+    localReadFailed = true;
+  }
 
+  const currentVersion = chrome.runtime.getManifest?.()?.version;
+  if (localReadFailed && details?.reason !== "install") return;
   const shouldOpen = shouldOpenOptionsOnInstall(
-    details, chrome.runtime.getManifest?.()?.version, OPTIONS_PAGE_VERSION, seenOptionsPageVersion
+    details, currentVersion, OPTIONS_PAGE_VERSION, seenOptionsPageVersion
   );
   if (shouldOpen) {
     try {
       if (!chrome.runtime.openOptionsPage) return;
-      await chrome.runtime.openOptionsPage?.();
+      await chrome.runtime.openOptionsPage();
     } catch {
       return;
     }
-  } else if (details?.reason !== "update" || seenOptionsPageVersion === OPTIONS_PAGE_VERSION) {
+  } else if (!(details?.reason === "update" && typeof currentVersion === "string" &&
+    currentVersion.length > 0 && details.previousVersion !== currentVersion &&
+    seenOptionsPageVersion === undefined && OPTIONS_PAGE_VERSION === 1)) {
     return;
   }
+  const optionsPageVersion = Number.isInteger(seenOptionsPageVersion)
+    ? Math.max(OPTIONS_PAGE_VERSION, seenOptionsPageVersion)
+    : OPTIONS_PAGE_VERSION;
   try {
-    await chrome.storage.local?.set?.({ optionsPageVersion: OPTIONS_PAGE_VERSION });
+    await chrome.storage.local?.set?.({ optionsPageVersion });
   } catch {}
 });
 

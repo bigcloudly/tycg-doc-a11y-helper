@@ -8,20 +8,20 @@ const event = { addListener() {} };
 
 const existing = {
   askWhereToSave: true,
-  downloadFolder: '?????',
+  downloadFolder: 'CustomFolder',
   filingLevel: '3',
   attachmentPrefix: undefined
 };
 
 async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
-  seen, options = existing, failure, reject = false } = {}) {
+  currentVersion = '0.3.0', seen, options = existing, failure, localFailure, reject = false } = {}) {
   let listener;
   const result = { opened: 0, sync: [], local: [] };
   const chrome = {
     runtime: {
       onInstalled: { addListener(fn) { listener = fn; } },
       onMessage: event,
-      getManifest: () => ({ version: '0.3.0' }),
+      getManifest: () => ({ version: currentVersion }),
       async openOptionsPage() {
         result.opened++;
         if (reject) throw new Error('No window');
@@ -42,6 +42,7 @@ async function run({ reason = 'update', previousVersion = '0.2.0', version = 1,
       local: {
         async get(key) {
           result.localKey = key;
+          if (localFailure === 'get') throw new Error('local get failed');
           return seen === undefined ? {} : { optionsPageVersion: seen };
         },
         async set(values) { result.local.push({ ...values }); }
@@ -101,6 +102,27 @@ for (const reason of ['update', 'chrome_update', 'shared_module_update']) {
     const result = await run({ reason, previousVersion: '0.3.0', version: 2, options: defaults });
     assert.equal(result.opened, 0);
     assert.deepEqual(result.sync, []);
-    assert.deepEqual(result.local, reason === 'update' ? [{ optionsPageVersion: 2 }] : []);
+    assert.deepEqual(result.local, []);
   });
 }
+
+test('local read failure skips update but still opens on install', async () => {
+  const update = await run({ version: 2, localFailure: 'get' });
+  assert.equal(update.opened, 0);
+  assert.deepEqual(update.local, []);
+  const install = await run({ reason: 'install', localFailure: 'get' });
+  assert.equal(install.opened, 1);
+  assert.deepEqual(install.local, [{ optionsPageVersion: 1 }]);
+});
+
+test('downgrade preserves the newer page version', async () => {
+  const result = await run({ previousVersion: '0.3.0', currentVersion: '0.2.0', version: 2, seen: 3 });
+  assert.equal(result.opened, 0);
+  assert.deepEqual(result.local, []);
+});
+
+test('same-version reload skips an older recorded page version', async () => {
+  const result = await run({ previousVersion: '0.3.0', version: 2, seen: 1 });
+  assert.equal(result.opened, 0);
+  assert.deepEqual(result.local, []);
+});
